@@ -488,6 +488,11 @@ jobs:
           TAG="v1.0.${{ github.run_number }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --latest || sleep 8
           gh release upload "$TAG" out/* --repo "${{ github.repository }}" --clobber
+          DRAFT_ID=$(gh api repos/${{ github.repository }}/releases --jq '.[] | select(.draft == true) | .id' | head -1)
+          if [ -n "$DRAFT_ID" ]; then
+            echo "Draft release found (ID $DRAFT_ID), uploading assets directly..."
+            gh release upload "$DRAFT_ID" out/* --repo "${{ github.repository }}" --clobber || true
+          fi
 
   linux:
     if: ${{ inputs.linux && !inputs.simulator }}
@@ -586,6 +591,11 @@ jobs:
           TAG="v1.0.${{ github.run_number }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --latest || sleep 8
           gh release upload "$TAG" out/* --repo "${{ github.repository }}" --clobber
+          DRAFT_ID=$(gh api repos/${{ github.repository }}/releases --jq '.[] | select(.draft == true) | .id' | head -1)
+          if [ -n "$DRAFT_ID" ]; then
+            echo "Draft release found (ID $DRAFT_ID), uploading assets directly..."
+            gh release upload "$DRAFT_ID" out/* --repo "${{ github.repository }}" --clobber || true
+          fi
 
   linux_arm64:
     if: ${{ inputs.linux && inputs.linux_arm64 && !inputs.simulator }}
@@ -685,6 +695,11 @@ jobs:
           TAG="v1.0.${{ github.run_number }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --latest || sleep 8
           gh release upload "$TAG" out/* --repo "${{ github.repository }}" --clobber
+          DRAFT_ID=$(gh api repos/${{ github.repository }}/releases --jq '.[] | select(.draft == true) | .id' | head -1)
+          if [ -n "$DRAFT_ID" ]; then
+            echo "Draft release found (ID $DRAFT_ID), uploading assets directly..."
+            gh release upload "$DRAFT_ID" out/* --repo "${{ github.repository }}" --clobber || true
+          fi
 
   macos:
     if: ${{ inputs.macos && !inputs.simulator }}
@@ -800,3 +815,8 @@ jobs:
           TAG="v1.0.${{ github.run_number }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --latest || sleep 8
           gh release upload "$TAG" out/* --repo "${{ github.repository }}" --clobber
+          DRAFT_ID=$(gh api repos/${{ github.repository }}/releases --jq '.[] | select(.draft == true) | .id' | head -1)
+          if [ -n "$DRAFT_ID" ]; then
+            echo "Draft release found (ID $DRAFT_ID), uploading assets directly..."
+            gh release upload "$DRAFT_ID" out/* --repo "${{ github.repository }}" --clobber || true
+          fi
