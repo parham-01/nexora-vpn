@@ -11,6 +11,8 @@ import 'cores.dart';
 import 'singbox_config.dart';
 import 'dns_tunnel.dart';
 import 'store.dart';
+import 'sim_env.dart';
+import 'app_tunnel.dart';
 import 'vpn_android.dart';
 import 'xray_config.dart';
 
@@ -25,7 +27,6 @@ class StepView {
   const StepView(this.title, this.state, [this.detail = '']);
 }
 
-// نتیجه‌ی پینگ واقعی (Relay) یک کانفیگ؛ ms < 1 یعنی ناموفق
 class PingRes {
   final String name;
   final int ms;
@@ -70,18 +71,17 @@ class VpnService with WidgetsBindingObserver {
   final ValueNotifier<VpnStatus> status = ValueNotifier(VpnStatus.idle);
   final ValueNotifier<Geo?> geo = ValueNotifier(null);
   final ValueNotifier<String> note = ValueNotifier('');
-  // مراحل ساخت تونل (برای نمایش در رابط کاربری)
+
   final ValueNotifier<List<StepView>> steps = ValueNotifier(const []);
   final ValueNotifier<List<DnsResult>> dnsResults = ValueNotifier(const []);
   final ValueNotifier<List<PingRes>> pingResults = ValueNotifier(const []);
-  final _Sem _winSem = _Sem(Platform.isAndroid ? 3 : 8); // هم‌زمانی تست sing-box (روی گوشی کمتر)
+  final _Sem _winSem = _Sem(Platform.isAndroid ? 3 : 8);
   final _Sem _pingSem = _Sem(16);
-  // پلاگین v2ray اندروید تست‌ها را پشت‌سرهم اجرا می‌کند؛ این دروازه فقط یک تست هسته را هم‌زمان رها می‌کند
-  // تا Timeout هر سرور از شروع واقعی تستش حساب شود (قبلاً از لحظه‌ی صف‌شدن حساب می‌شد و بعد از ۵ سرور اول همه Timeout می‌شدند).
+
   final _Sem _v2Gate = _Sem(1);
   int _pingEpoch = 0;
   final Set<Process> _pingProcs = {};
-  // کش نتایج پینگ (id کانفیگ ← میلی‌ثانیه؛ -1 یعنی ناموفق). با ورود به برنامه در پس‌زمینه پر می‌شود.
+
   final Map<String, int> pingCache = {};
   DateTime? pingCacheAt;
   final ValueNotifier<int> pingCacheRev = ValueNotifier(0);
@@ -95,7 +95,7 @@ class VpnService with WidgetsBindingObserver {
   final AndroidVpn _android = AndroidVpn();
   bool _ready = false;
   Process? _proc;
-  Process? _sbProc; // sing-box اندروید (زنجیره‌ی Xray ← SOCKS ← sing-box)
+  Process? _sbProc;
   File? _sbCfg;
   bool _sbDead = false;
   final Map<String, String> _ipCache = {};
@@ -106,16 +106,70 @@ class VpnService with WidgetsBindingObserver {
   String _protocol = '';
   String _transport = '';
   String _session = '';
-  bool _reported = false; // نشست فعال است
-  bool _connectSent = false; // رویداد connect به سرور رفته است
+  final ValueNotifier<int> health = ValueNotifier(0);
+  final ValueNotifier<int> homeRev = ValueNotifier(0);
+
+  Future<void> _captureHome() async {
+    try {
+      final g = await Api.geo(attempts: 1);
+      if (g == null || g.code.length != 2) return;
+      if (status.value.phase != Phase.connecting || _reported) return;
+      await Store.setStr('homeGeoCode', g.code.toUpperCase());
+      homeRev.value++;
+    } catch (_) {}
+  }
+
+  Timer? _healthT;
+  int _healthFails = 0;
+  bool _reported = false;
+  bool _connectSent = false;
   bool _connecting = false;
   bool _cancel = false;
   bool _procDead = false;
   String lastError = '';
+
+  final List<String> attemptLog = [];
+
+  String lastTarget = '';
   String _connId = '';
+
+  void _alog(String s) {
+    final d = DateTime.now();
+    String z(int n) => n.toString().padLeft(2, '0');
+    var line = '${z(d.hour)}:${z(d.minute)}:${z(d.second)} $s'.replaceAll('\n', ' ');
+    if (line.length > 260) line = line.substring(0, 260);
+    attemptLog.add(line);
+    if (attemptLog.length > 32) attemptLog.removeAt(0);
+  }
+
+  String targetLabel(Map<String, dynamic> cfg) {
+    final link = '${cfg['link']}';
+    var proto = 'unknown', tr = '', se = '';
+    try {
+      final info = parseLink(link);
+      if (info.protocol.isNotEmpty) proto = info.protocol;
+      if (info.transport.isNotEmpty) tr = '/${info.transport}';
+      final sec = '${(info.outbound?['streamSettings'] as Map?)?['security'] ?? ''}';
+      if (sec.isNotEmpty && sec != 'none') se = '/$sec';
+    } catch (_) {}
+    return '${cfgTitle(cfg)} | $proto$tr$se | ${Api.hostPortOf(link)} | ${cfg['id']}';
+  }
+
+  static String profileName(int p) {
+    switch (p) {
+      case 2:
+        return 'سازگار (مثل v2rayNG)';
+      case 3:
+        return 'خام/مستقیم';
+      case 1:
+        return 'DNS ساده';
+      default:
+        return 'فرگمنت+DoH';
+    }
+  }
   Timer? _cfgTimer;
 
-  bool get supported => Platform.isAndroid || _desktop;
+  bool get supported => SimEnv.active || Platform.isAndroid || _desktop;
 
   static bool get _desktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
   static String get _sep => Platform.pathSeparator;
@@ -131,6 +185,11 @@ class VpnService with WidgetsBindingObserver {
   Future<void> _doInit() async {
     if (_ready) return;
     _ready = true;
+    if (SimEnv.active) {
+      Store.configs.addListener(_cfgChanged);
+      _cfgTimer = Timer.periodic(const Duration(seconds: 3), (_) => Api.pollConfigs());
+      return;
+    }
     WidgetsBinding.instance.addObserver(this);
     Store.configs.addListener(_cfgChanged);
     _cfgTimer = Timer.periodic(const Duration(seconds: 3), (_) => Api.pollConfigs());
@@ -143,7 +202,6 @@ class VpnService with WidgetsBindingObserver {
     }
   }
 
-  /// پاکسازی پروسه‌های رهاشده‌ی احتمالی و بازگرداندن تنظیمات شبکه دسکتاپ در شروع به کار برنامه
   Future<void> _cleanupDesktopStartup() async {
     try {
       if (Platform.isWindows) {
@@ -157,7 +215,6 @@ class VpnService with WidgetsBindingObserver {
     await _setProxy(false);
   }
 
-  // اگر کاربر وسط ساخت تونل / تست پینگ DNS از برنامه بیرون برود، اتصال برقرار نمی‌شود
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (!_connecting || _askingPermission) return;
@@ -173,7 +230,7 @@ class VpnService with WidgetsBindingObserver {
 
   static const List<String> _titles = [
     'ساخت تونل شخصی',
-    'تست پینگ DNS',
+    'بررسی مسیر امن',
     'پینگ واقعی همه‌ی لوکیشن‌ها و انتخاب کمترین',
     'برقراری اتصال امن',
   ];
@@ -244,13 +301,29 @@ class VpnService with WidgetsBindingObserver {
     await Future.delayed(const Duration(milliseconds: 500));
     if (!_reported) return;
     var g = await Api.geo(proxy: _desktop ? '127.0.0.1:10809' : null);
-    // اگر کشور «ایران» برگشت یعنی هنوز ترافیک از تونل رد نشده یا از جواب قدیمی آمده؛ چند بار دوباره (کشور واقعیِ خروجی)
+
     for (var i = 0; i < 4 && _reported && g != null && g.code.toUpperCase() == 'IR' && cfg != null && '${cfg['code'] ?? ''}'.toUpperCase() != 'IR'; i++) {
       await Future.delayed(const Duration(milliseconds: 1500));
       g = await Api.geo(proxy: _desktop ? '127.0.0.1:10809' : null, attempts: 1) ?? g;
     }
-    if (!_reported) return; // در همین فاصله قطع شده
+    if (!_reported) return;
     geo.value = g;
+    _healthFails = g == null ? 2 : 0;
+    health.value = g == null ? 2 : 1;
+    _healthT?.cancel();
+    _healthT = Timer.periodic(const Duration(seconds: 25), (_) async {
+      if (!_reported || status.value.phase != Phase.on) return;
+      final r = await Api.geo(proxy: _desktop ? '127.0.0.1:10809' : null, attempts: 1);
+      if (!_reported) return;
+      if (r == null) {
+        _healthFails++;
+        if (_healthFails >= 2) health.value = 2;
+      } else {
+        _healthFails = 0;
+        health.value = 1;
+        if (geo.value == null) geo.value = r;
+      }
+    });
     if (g == null) _retryGeo();
     await Api.event({
       'type': 'connect',
@@ -280,29 +353,28 @@ class VpnService with WidgetsBindingObserver {
   bool _remindDone = false;
   bool _capDone = false;
 
-  /// گزینه‌های «قطع خودکار بعد از N ساعت» و «هشدار مصرف نشست» از تنظیمات پیشرفته
   void _applyLimits(VpnStatus st) {
     if (st.phase != Phase.on) return;
     final h = Store.autoOffHours;
     if (h > 0 && st.seconds >= h * 3600) {
-      note.value = 'اتصال بعد از $h ساعت، طبق تنظیمات قطع شد';
+      if (Store.getBool('advNotif', true)) note.value = 'اتصال بعد از $h ساعت، طبق تنظیمات قطع شد';
       disconnect();
       return;
     }
     final mb = Store.usageAlertMb;
     if (mb > 0 && !_alerted && (st.up + st.down) >= mb * 1048576) {
       _alerted = true;
-      note.value = 'مصرف این اتصال به ${fmtBytes(mb * 1048576)} رسید';
+      if (Store.getBool('advNotif', true)) note.value = 'مصرف این اتصال به ${fmtBytes(mb * 1048576)} رسید';
     }
     final rh = Store.getInt('remind_h', 0);
     if (rh > 0 && !_remindDone && st.seconds >= rh * 3600) {
       _remindDone = true;
-      note.value = 'حدود $rh ساعت است که وصل هستی';
+      if (Store.getBool('advNotif', true)) note.value = 'حدود $rh ساعت است که وصل هستی';
     }
     final cap = Store.getInt('total_cap_gb', 0);
     if (cap > 0 && !_capDone && (Store.statUp + Store.statDown + st.up + st.down) >= cap * 1073741824) {
       _capDone = true;
-      note.value = 'مصرف کل این دستگاه به $cap گیگابایت رسید';
+      if (Store.getBool('advNotif', true)) note.value = 'مصرف کل این دستگاه به $cap گیگابایت رسید';
     }
   }
 
@@ -312,7 +384,11 @@ class VpnService with WidgetsBindingObserver {
       if (!_reported || geo.value != null) return;
       final g = await Api.geo(proxy: _desktop ? '127.0.0.1:10809' : null, attempts: 1);
       if (!_reported) return;
-      if (g != null) geo.value = g;
+      if (g != null) {
+        geo.value = g;
+        _healthFails = 0;
+        health.value = 1;
+      }
     }
   }
 
@@ -320,7 +396,7 @@ class VpnService with WidgetsBindingObserver {
     final id = _connId;
     if (id.isEmpty || status.value.phase != Phase.on) return;
     if (Store.configs.value.any((c) => '${c['id']}' == id)) return;
-    note.value = 'این کانفیگ حذف شد؛ اتصال قطع شد';
+    note.value = 'این کانفیگ توسط ادمین حذف شد؛ اتصال قطع شد';
     disconnect();
   }
 
@@ -337,31 +413,89 @@ class VpnService with WidgetsBindingObserver {
     _connectSent = false;
     _ping?.cancel();
     _tick?.cancel();
+    _healthT?.cancel();
+    health.value = 0;
     status.value = VpnStatus.idle;
     geo.value = null;
   }
 
-  Future<String?> connect() async {
+  Future<String?> _simConnect(bool allServers) async {
+    if (_connecting) return 'busy';
+    final list = allServers ? List<Map<String, dynamic>>.from(Store.configs.value) : Store.candidates();
+    if (list.isEmpty) return 'no_config';
+    _connecting = true;
+    _cancel = false;
+    lastError = '';
+    attemptLog.clear();
+    _resetSteps(exact: false);
+    health.value = 0;
+    status.value = const VpnStatus(Phase.connecting);
+    unawaited(_captureHome());
+    try {
+      for (var i = 0; i < 28 && !_cancel; i++) {
+        await Future.delayed(const Duration(milliseconds: 250));
+      }
+      if (_cancel) {
+        status.value = VpnStatus.idle;
+        return 'cancelled';
+      }
+      final sc = SimEnv.scenario.value;
+      if (sc == 1 || sc == 3) {
+        status.value = VpnStatus.idle;
+        return sc == 3 ? 'no_valid_ping' : 'error';
+      }
+      final cfg = list.first;
+      final code = '${cfg['code'] ?? ''}'.toUpperCase();
+      geo.value = Geo('203.0.113.${10 + list.length}', targetLabel(cfg), code.length == 2 ? code : 'DE');
+      _reported = true;
+      var secs = 0;
+      final rnd = Random();
+      _tick?.cancel();
+      _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+        secs++;
+        final bad = SimEnv.scenario.value == 2;
+        final d = bad ? 0 : 200000 + rnd.nextInt(2200000);
+        final u = bad ? 0 : 40000 + rnd.nextInt(500000);
+        final o = status.value;
+        status.value = VpnStatus(Phase.on, up: o.up + u, down: o.down + d, upSpeed: u, downSpeed: d, seconds: secs);
+      });
+      status.value = const VpnStatus(Phase.on);
+      health.value = sc == 2 ? 2 : 1;
+      return null;
+    } finally {
+      _connecting = false;
+    }
+  }
+
+  Future<String?> connect({bool allServers = false}) async {
+    if (SimEnv.active) return _simConnect(allServers);
     if (_connecting) return 'busy';
     if (!supported) return 'unsupported';
-    final list = Store.candidates();
+    final list = allServers ? List<Map<String, dynamic>>.from(Store.configs.value) : Store.candidates();
     if (list.isEmpty) return 'no_config';
     final sid = Store.serverId;
-    final exact = sid.isNotEmpty && !sid.startsWith('loc:') && list.length == 1;
+    final exact = !allServers && sid.isNotEmpty && !sid.startsWith('loc:') && list.length == 1;
     await init();
     _connecting = true;
     _cancel = false;
     _leftApp = false;
     lastError = '';
+    attemptLog.clear();
+    lastTarget = '';
     _resetSteps(exact: exact);
+    _alog('شروع اتصال • حالت: ${allServers ? 'اتصال خودکار هنگام ورود (همه‌ی کانفیگ‌ها)' : exact ? 'سرور انتخاب‌شده' : sid.startsWith('loc:') ? 'لوکیشن انتخاب‌شده' : 'خودکار (کمترین پینگ)'} • ${list.length} کانفیگ');
+    health.value = 0;
     status.value = const VpnStatus(Phase.connecting);
+    unawaited(_captureHome());
     var err = 'error';
     try {
-      final pre = await _prepare();
+      // Hysteria / TUIC / WireGuard مستقیم وصل می‌شوند؛ نیازی به تونل شخصی، تست DNS و تست پینگ جداگانه ندارند.
+      final direct = list.every(_isDirectCfg);
+      final pre = direct ? null : await _prepare();
       if (pre != null) {
         err = pre;
       } else {
-        final r = exact ? await _connectExact(list.first) : await _connectBest(list);
+        final r = direct ? await _connectDirect(list) : (exact ? await _connectExact(list.first) : await _connectBest(list));
         if (r == null) {
           _clearStepsLater(2);
           return null;
@@ -381,48 +515,112 @@ class VpnService with WidgetsBindingObserver {
     return err;
   }
 
-  // مرحله ۱ و ۲: ساخت تونل شخصی + تست پینگ DNS. تا کامل نشود هیچ اتصالی شروع نمی‌شود.
+  bool _isDirectCfg(Map<String, dynamic> cfg) {
+    try {
+      return parseLink('${cfg['link']}').engine == 'singbox';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// اتصال مستقیم: بدون تونل شخصی/DNS/پینگ؛ کانفیگ‌ها به ترتیب (اول کمترین پینگ کش‌شده) امتحان می‌شوند.
+  Future<String?> _connectDirect(List<Map<String, dynamic>> all) async {
+    final list = List<Map<String, dynamic>>.from(all);
+    int pg(Map<String, dynamic> c) {
+      final v = pingCache['${c['id']}'] ?? -1;
+      return Api.validPing(v) ? v : 1 << 30;
+    }
+
+    list.sort((a, b) => pg(a).compareTo(pg(b)));
+    for (var i = 0; i < 4; i++) {
+      if (i < steps.value.length) _step(i, StepPhase.done);
+    }
+    _step(3, StepPhase.run, 'در حال اتصال...');
+    var err = 'timeout';
+    for (final cfg in list.take(8)) {
+      if (_cancel) return _cancelCode();
+      final r = await _attempt(cfg);
+      if (_cancel) {
+        await _stopCore();
+        return _cancelCode();
+      }
+      if (r == null) {
+        await Store.setConfig(cfg);
+        _connId = '${cfg['id']}';
+        _step(3, StepPhase.done, 'متصل شد');
+        unawaited(_afterConnected(cfg));
+        return null;
+      }
+      err = r;
+      if (r == 'permission' || r == 'no_core' || r == 'core_missing') {
+        _step(3, StepPhase.fail, _shortErr(r));
+        return r;
+      }
+      await _stopCore();
+    }
+    _step(3, StepPhase.fail, _shortErr(err));
+    return err;
+  }
+
   Future<String?> _prepare() async {
     _step(0, StepPhase.run, 'در حال ساخت تونل شخصی...');
-    _tunnel = await DnsTunnelSession.create();
-    if (_cancel) return _cancelCode();
-    _step(0, StepPhase.done, 'تونل شخصی ساخته شد');
 
-    // تست DNS فقط یک «کمک» است، نه شرط اتصال: حداکثر ~۲.۵ ثانیه منتظر می‌مانیم و
-    // اگر هیچ DNS جواب نداد، اتصال بدون DNS (حالت مستقیم/رمزنگاری‌شده) ادامه پیدا می‌کند.
-    _step(1, StepPhase.run, 'در حال تست پینگ DNS (اختیاری)...');
-    note.value = 'در حال تست پینگ DNS...';
+    _tunnel = null;
+    try {
+      _tunnel = await DnsTunnelSession.create();
+    } catch (e) {
+      _alog('ساخت تونل شخصی ناموفق بود؛ ادامه بدون آن: ${'$e'.length > 80 ? '$e'.substring(0, 80) : e}');
+    }
+    if (_cancel) return _cancelCode();
+    _step(0, StepPhase.done, _tunnel != null ? 'تونل شخصی ساخته شد' : 'تونل شخصی رد شد • اتصال مستقیم');
+
+    _step(1, StepPhase.run, 'در حال بررسی مسیر امن...');
+    note.value = 'در حال بررسی مسیر امن...';
     final found = <DnsResult>[];
-    final probing = DnsProbe.probeAll(onResult: (r) {
-      dnsResults.value = [...dnsResults.value, r];
-      if (r.ok) found.add(r);
-    });
-    final firstOk = Completer<void>();
-    unawaited(probing.then((_) {
-      if (!firstOk.isCompleted) firstOk.complete();
-    }));
-    // به‌محض اولین DNS سالم ~۳۰۰ms به بقیه فرصت می‌دهیم؛ سقف کل ۲.۵ ثانیه
-    final sw = Stopwatch()..start();
-    while (!firstOk.isCompleted && sw.elapsedMilliseconds < 2500 && !_cancel) {
-      await Future.delayed(const Duration(milliseconds: 40));
-      if (found.isNotEmpty && sw.elapsedMilliseconds > 300) break;
+    try {
+      final probing = DnsProbe.probeAll(onResult: (r) {
+        dnsResults.value = [...dnsResults.value, r];
+        if (r.ok) found.add(r);
+      });
+      final firstOk = Completer<void>();
+      unawaited(probing.then((_) {
+        if (!firstOk.isCompleted) firstOk.complete();
+      }).catchError((_) {
+        if (!firstOk.isCompleted) firstOk.complete();
+      }));
+
+      final sw = Stopwatch()..start();
+      while (!firstOk.isCompleted && sw.elapsedMilliseconds < 2500 && !_cancel) {
+        await Future.delayed(const Duration(milliseconds: 40));
+        if (found.isNotEmpty && sw.elapsedMilliseconds > 300) break;
+      }
+    } catch (e) {
+      _alog('تست DNS خطا داد؛ ادامه بدون DNS: ${'$e'.length > 80 ? '$e'.substring(0, 80) : e}');
     }
     if (_cancel) return _cancelCode();
     final ok = List<DnsResult>.from(found)..sort((a, b) => a.ms.compareTo(b.ms));
     if (ok.isEmpty) {
-      // بدون DNS: خطا نمی‌دهیم؛ تونل بدون وابستگی به DNS ادامه می‌دهد
+
       _dns = const [];
-      _step(1, StepPhase.done, 'DNS جواب نداد • حالت بدون DNS (اتصال مستقیم رمزنگاری‌شده)');
+      _alog('هیچ DNS رمزنگاری‌شده‌ای جواب نداد؛ اتصال با DNS پیش‌فرض');
+      _step(1, StepPhase.done, 'مسیر امن جواب نداد • اتصال مستقیم رمزنگاری‌شده');
       return null;
     }
     _dns = ok;
-    if (DnsTunnelSession.configured) {
+    if (DnsTunnelSession.configured && _tunnel != null) {
       _step(1, StepPhase.run, 'در حال اتصال تونل شخصی...');
-      final hs = await _tunnel!.handshake(ok);
-      if (_cancel) return _cancelCode();
-      if (!hs.ok) {
-        // دست‌دهی از راه DNS شکست خورد؛ مانع اتصال نمی‌شود (کانال اصلی خودش رمزنگاری‌شده است)
-        _step(1, StepPhase.done, 'تونل DNS بدون پاسخ • ادامه بدون DNS');
+      try {
+        final hs = await _tunnel!.handshake(ok);
+        if (_cancel) return _cancelCode();
+        if (!hs.ok) {
+
+          _alog('دست‌دهی تونل DNS بدون پاسخ؛ ادامه بدون آن');
+          _step(1, StepPhase.done, 'مسیر امن بدون پاسخ • ادامه‌ی اتصال');
+          return null;
+        }
+      } catch (e) {
+        _alog('دست‌دهی تونل DNS خطا داد؛ ادامه بدون آن');
+        _step(1, StepPhase.done, 'مسیر امن خطا داد • ادامه‌ی اتصال');
         return null;
       }
     }
@@ -430,9 +628,8 @@ class VpnService with WidgetsBindingObserver {
     return null;
   }
 
-  // دلیل کوتاه شکست اتصال برای نمایش در مرحله‌ی «برقراری اتصال امن»
   static String _shortErr(String r) {
-    // پیام ساده برای کاربر؛ دلیل دقیق در لاگ ادمین ثبت می‌شود
+
     return 'اتصال برقرار نشد';
   }
 
@@ -447,6 +644,7 @@ class VpnService with WidgetsBindingObserver {
     pingResults.value = [PingRes(title, ms)];
     pingCacheAt = DateTime.now();
     final valid = Api.validPing(ms);
+    _alog('پینگ واقعی «${cfgTitle(cfg)}»: ${valid ? '${ms}ms' : 'ناموفق/Timeout'}');
     _step(2, StepPhase.done, valid ? 'پینگ همین لوکیشن: ${ms}ms' : 'پینگ جواب نداد • تلاش مستقیم برای اتصال');
     _step(3, StepPhase.run, 'در حال اتصال...');
     var err = 'timeout';
@@ -476,17 +674,15 @@ class VpnService with WidgetsBindingObserver {
     return err;
   }
 
-  // مرحله ۳ و ۴: اولین اتصال از نتایج کش‌شده‌ی تست پس‌زمینه استفاده می‌کند (بدون تست دوباره)؛
-  // اتصال‌های بعدی تست تازه با همزمانی بالا انجام می‌دهند. کانفیگ بدون پینگ معتبر رد می‌شود.
   Future<String?> _connectBest(List<Map<String, dynamic>> all) async {
     final list = List<Map<String, dynamic>>.from(all);
     var err = 'no_valid_ping';
     var anyValid = false;
     final tried = <String>{};
 
-    // null = وصل شد، '' = شکست (ادامه بده)، غیر از این = خطای قطعی
     Future<String?> tryOne(Map<String, dynamic> cfg, int ms) async {
       note.value = ms >= 1 ? 'اتصال با پینگ ${ms}ms' : 'در حال اتصال...';
+      _alog('پینگ واقعی «${cfgTitle(cfg)}»: ${ms >= 1 ? '${ms}ms' : 'بدون پینگ معتبر'}');
       final r = await _attempt(cfg);
       if (_cancel) {
         await _stopCore();
@@ -508,8 +704,6 @@ class VpnService with WidgetsBindingObserver {
       return '';
     }
 
-    // ۱) کش فقط وقتی استفاده می‌شود که تازه (کمتر از ۲ دقیقه) و برای «همه»ی کانفیگ‌ها کامل باشد
-    // (مثلاً همین الان دکمه‌ی پینگ صفحه‌ی سرورها زده شده)؛ در غیر این‌صورت تست تازه‌ی همه انجام می‌شود تا واقعاً کمترین پینگ انتخاب شود.
     final at = pingCacheAt;
     final useCache = at != null &&
         DateTime.now().difference(at).inSeconds < 120 &&
@@ -533,49 +727,30 @@ class VpnService with WidgetsBindingObserver {
       }
     }
 
-    // ۲) تست تازه‌ی همه‌ی کانفیگ‌ها (دسته‌های بزرگ‌تر و همزمان)
     final rest = [for (final c in list) if (!tried.contains('${c['id']}')) c];
     if (anyValid) _step(2, StepPhase.run, 'کش جواب نداد؛ تست تازه...');
-    else _step(2, StepPhase.run, 'در حال تست پینگ واقعی (Relay) از داخل هسته...');
-    // تست یک دسته. [early]: به‌محض رسیدن اولین پینگ معتبر فقط ~۹۰۰ms به بقیه فرصت می‌دهد و بی‌معطلی وصل می‌شود
-    // (منتظر کانفیگ‌های مرده نمی‌ماند). کانفیگ‌های رهاشده بعداً (فقط اگر هیچ‌کدام وصل نشد) دوباره تست می‌شوند.
+    else _step(2, StepPhase.run, 'در حال تست پینگ واقعی سرورها...');
+
     final leftover = <Map<String, dynamic>>[];
-    // null = وصل شد، '' = ادامه بده، غیر از این = خطای قطعی
+
     Future<String?> testChunk(List<Map<String, dynamic>> chunk, bool early) async {
       note.value = 'در حال تست پینگ واقعی...';
-      final ms = List<int>.filled(chunk.length, -2); // -2 = هنوز جواب نداده
-      final firstValid = Completer<void>();
-      var pending = chunk.length;
-      var abandoned = false;
-      final all = Future.wait<void>([
-        for (var i = 0; i < chunk.length; i++)
-          () async {
-            final c = chunk[i];
-            final v = await relayPing('${c['link']}', id: '${c['id']}');
-            pending--;
-            if (abandoned) return;
-            ms[i] = v;
-            var nm = cfgTitle(c);
-            if (nm.length > 16) nm = nm.substring(0, 16);
-            pingResults.value = [...pingResults.value, PingRes(nm, v)];
-            if (Api.validPing(v) && !firstValid.isCompleted) firstValid.complete();
-          }(),
-      ]);
-      if (early) {
-        await Future.any<void>([all, firstValid.future]);
-        if (pending > 0) {
-          // بعد از اولین پینگ معتبر تا ۶ ثانیه به بقیه فرصت می‌دهیم تا «کمترین» پینگ واقعاً از بین همه انتخاب شود
-          await Future.any<void>([all, Future<void>.delayed(const Duration(seconds: 6))]);
-          if (pending > 0) {
-            abandoned = true;
-            cancelPings(); // بقیه‌ی پینگ‌های در حال اجرا بسته می‌شوند
-            for (var i = 0; i < chunk.length; i++) {
-              if (ms[i] == -2) leftover.add(chunk[i]);
-            }
-          }
-        }
-      } else {
-        await all;
+      final ms = List<int>.filled(chunk.length, -2);
+
+      final alive = <int>[for (var i = 0; i < chunk.length; i++) i];
+      alive.sort();
+      for (final i in alive) {
+        if (_cancel) return _cancelCode();
+        final c = chunk[i];
+        final v = await relayPing('${c['link']}', id: '${c['id']}');
+        ms[i] = v;
+        var nm = cfgTitle(c);
+        if (nm.length > 16) nm = nm.substring(0, 16);
+        pingResults.value = [...pingResults.value, PingRes(nm, v)];
+      }
+      final bad = [for (var i = 0; i < chunk.length; i++) if (!Api.validPing(ms[i])) cfgTitle(chunk[i])];
+      if (bad.isNotEmpty) {
+        _alog('پینگ واقعی ناموفق/Timeout: ${bad.length} از ${chunk.length} کانفیگ (${bad.take(8).join('، ')})');
       }
       pingCacheAt = DateTime.now();
       if (_cancel) return _cancelCode();
@@ -583,7 +758,7 @@ class VpnService with WidgetsBindingObserver {
         for (var i = 0; i < chunk.length; i++)
           if (Api.validPing(ms[i])) i
       ]..sort((a, b) => ms[a].compareTo(ms[b]));
-      if (idx.isEmpty) return ''; // پینگ نامعتبر / Timeout → کانفیگ‌های بعدی
+      if (idx.isEmpty) return '';
       if (!anyValid) {
         anyValid = true;
         _step(2, StepPhase.done, 'کمترین پینگ واقعی: ${ms[idx.first]}ms');
@@ -597,7 +772,6 @@ class VpnService with WidgetsBindingObserver {
       return '';
     }
 
-    // همه‌ی لوکیشن‌ها در یک دسته تست می‌شوند (همزمانی را _pingSem کنترل می‌کند) تا کمترین پینگ از بین همه معلوم شود
     final batch = max(rest.length, 1);
     for (var s = 0; s < rest.length; s += batch) {
       if (_cancel) return _cancelCode();
@@ -628,10 +802,9 @@ class VpnService with WidgetsBindingObserver {
     return err;
   }
 
-  /// تست پینگ پس‌زمینه با ورود به برنامه؛ نتیجه در pingCache ذخیره می‌شود و اولین اتصال از آن استفاده می‌کند.
   Future<void> startBackgroundPing({bool force = false}) async {
     if (_bgPinging || _connecting || !supported) return;
-    // فقط لوکیشن/کانفیگ انتخاب‌شده تست می‌شود (حالت «خودکار» همه را می‌خواهد چون باید بهترین را پیدا کند)
+
     final list = List<Map<String, dynamic>>.from(Store.candidates());
     if (list.isEmpty) return;
     final at = pingCacheAt;
@@ -658,7 +831,6 @@ class VpnService with WidgetsBindingObserver {
     }
   }
 
-  /// لغو فوری همه‌ی تست‌های پینگ در حال اجرا: کارهای منتظر صفر می‌شوند و پردازه‌های xray پینگ بسته می‌شوند.
   void cancelPings() {
     _pingEpoch++;
     for (final p in _pingProcs.toList()) {
@@ -669,16 +841,20 @@ class VpnService with WidgetsBindingObserver {
     _pingProcs.clear();
   }
 
-  // پینگ واقعی (Relay) یک کانفیگ: ترافیک HTTP واقعی از داخل هسته‌ی پروکسی (اندروید: v2ray، ویندوز: xray).
-  // TCP ساده نیست؛ همه‌ی پلتفرم‌های پشتیبانی‌شده هسته دارند.
   Future<int> relayPing(String link, {String? id}) async {
     await init();
+    if (SimEnv.active) {
+      await Future.delayed(Duration(milliseconds: 250 + link.hashCode.abs() % 700));
+      final ms = SimEnv.scenario.value == 3 ? -1 : 55 + link.hashCode.abs() % 260;
+      if (id != null) pingCache[id] = ms;
+      return ms;
+    }
     final info = parseLink(link);
     if (info.outbound == null) {
       if (id != null) pingCache[id] = -1;
       return -1;
     }
-    // هسته‌ی این پروتکل توسط ادمین غیرفعال شده → پینگ/اتصال ندارد
+
     if (!Cores.allows(link)) {
       if (id != null) pingCache[id] = -1;
       return -1;
@@ -687,38 +863,27 @@ class VpnService with WidgetsBindingObserver {
     await _pingSem.acquire();
     if (epoch != _pingEpoch) {
       _pingSem.release();
-      return -1; // لغو شده؛ در کش ذخیره نمی‌شود
+      return -1;
     }
     var ms = -1;
     final useGate = Platform.isAndroid && info.engine == 'xray';
     var gated = false;
     try {
-      if (info.engine == 'xray' && !info.transport.contains('kcp') && !info.transport.contains('quic')) {
-        final tcp = await Api.pingLink(link, timeoutSec: 2);
-        if (tcp < 0) {
-          if (id != null) {
-            pingCache[id] = -1;
-            pingCacheRev.value++;
-          }
-          return -1;
-        }
-        if (epoch != _pingEpoch) return -1;
-      }
       if (useGate) {
         await _v2Gate.acquire();
         gated = true;
-        if (epoch != _pingEpoch) return -1; // لغو شده
+        if (epoch != _pingEpoch) return -1;
       }
-      // محافظ قفل‌شدن: اگر فراخوانی بومی/هسته جواب ندهد، worker برای همیشه گیر نمی‌کند
+
       final Future<int> f;
       if (info.engine != 'xray') {
-        // sing-box (Hysteria2/TUIC/WireGuard): همه‌ی پلتفرم‌ها (اندروید با libsingbox.so داخل APK)
+
         f = (_desktop || Platform.isAndroid) && info.engine == 'singbox' ? _sbDelay(link) : Future<int>.value(-1);
       } else {
-        // همان DNS ای که اتصال استفاده می‌کند → «پینگ خوب» یعنی «اتصال خوب»
-        f = Platform.isAndroid ? _android.delay(link, info.outbound!, dns: _dnsXray()) : (_desktop ? _winDelay(link) : Api.pingLink(link));
+
+        f = Platform.isAndroid ? _android.delay(link, info.outbound!, dns: _dnsXray()) : (_desktop ? _winDelay(link) : Future<int>.value(-1));
       }
-      // مثل V2rayNG: Timeout هسته ۱۲ ثانیه است؛ این محافظ فقط برای قفل‌شدن بومی است و از شروع واقعی تست حساب می‌شود
+
       ms = await f.timeout(Duration(seconds: useGate ? 28 : 14), onTimeout: () => -1);
     } catch (_) {
       ms = -1;
@@ -788,6 +953,16 @@ class VpnService with WidgetsBindingObserver {
   }
 
   Future<String?> _attempt(Map<String, dynamic> cfg) async {
+    lastTarget = targetLabel(cfg);
+    _alog('شروع اتصال به: $lastTarget');
+    final sw = Stopwatch()..start();
+    final r = await _attemptCore(cfg);
+    final t = '${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)}s';
+    _alog(r == null ? 'نتیجه: متصل شد ($t)' : 'نتیجه: ناموفق [$r] ${connReasonFa(r)} ($t)');
+    return r;
+  }
+
+  Future<String?> _attemptCore(Map<String, dynamic> cfg) async {
     final link = '${cfg['link']}';
     final info = parseLink(link);
     if (info.outbound == null) return 'bad_link';
@@ -801,42 +976,46 @@ class VpnService with WidgetsBindingObserver {
       return 'core_missing';
     }
     if (Platform.isAndroid) {
-      // پروفایل‌ها (از سخت‌ترین/امن‌ترین به ساده‌ترین): ۰) فرگمنت + DoH  ۱) outbound برنامه + DNS ساده  ۲) کانفیگ خام پلاگین (مثل v2rayNG).
-      // اگر تونل بالا بیاید ولی اینترنت واقعاً کار نکند، خودکار با پروفایل بعدی دوباره امتحان می‌شود.
+
+      const order = [2, 3, 1, 0];
       var last = 'timeout';
-      const profiles = 3;
-      for (var profile = 0; profile < profiles; profile++) {
+      for (var n = 0; n < order.length; n++) {
+        final profile = order[n];
+        final pn = profileName(profile);
         if (_cancel) return _cancelCode();
-        if (profile >= 1) {
+        if (n >= 1) {
           await _android.stop();
           await Future.delayed(const Duration(milliseconds: 600));
           if (_cancel) return _cancelCode();
           status.value = const VpnStatus(Phase.connecting);
         }
+        note.value = n == 0 ? 'در حال اتصال...' : 'در حال اتصال (روش $pn)...';
         bool ok;
         _askingPermission = true;
         try {
-          ok = await _android.start(link, cfgTitle(cfg), info.outbound!, dns: _dnsXray(), profile: profile);
+          ok = await _android.start(link, cfgTitle(cfg), info.outbound!, dns: profile == 3 ? const <String>[] : _dnsXray(), profile: profile);
         } finally {
           await Future.delayed(const Duration(milliseconds: 400));
           _askingPermission = false;
         }
-        if (!ok) return 'permission';
+        if (!ok) {
+          _alog('روش «$pn»: دسترسی VPN داده نشد');
+          return 'permission';
+        }
         if (!await _waitOn(const Duration(seconds: 10))) {
+          _alog('روش «$pn»: هسته تا ۱۰ ثانیه بالا نیامد');
           last = 'timeout';
           continue;
         }
-        // تست واقعیِ اینترنت از داخل تونل (نه فقط «وصل شد» بودنِ هسته)
-        var ms = -1;
-        for (var k = 0; k < 3 && !_cancel; k++) {
-          ms = await Api.reachMs(timeout: 5);
-          if (ms >= 1 && ms <= 8000) break;
-          await Future.delayed(const Duration(milliseconds: 500));
-        }
-        if (ms < 1 || ms > 8000) {
-          last = 'no_internet';
+
+        final chk = await Api.tunnelCheck();
+        if (_cancel) return _cancelCode();
+        if (!chk.ok) {
+          _alog('روش «$pn»: تونل بالا آمد ولی ${chk.detail}');
+          last = chk.code;
           continue;
         }
+        _alog('روش «$pn»: متصل شد و داده عبور کرد • ${chk.detail}');
         return null;
       }
       return last;
@@ -854,7 +1033,6 @@ class VpnService with WidgetsBindingObserver {
     return false;
   }
 
-  // ---------- sing-box (دسکتاپ): Hysteria2 / TUIC / WireGuard ----------
   static String get _sbDir => '$_appDir${_sep}singbox';
   static String get _sbExe => Platform.isAndroid ? (AndroidVpn.singboxPath ?? '') : '$_sbDir$_sep${Platform.isWindows ? 'sing-box.exe' : 'sing-box'}';
 
@@ -863,11 +1041,11 @@ class VpnService with WidgetsBindingObserver {
     if (exe.isEmpty || !File(exe).existsSync()) return -1;
     var sb = parseSingboxLink(link);
     if (sb == null) return -1;
-    if (Platform.isAndroid) {
-      // باینری sing-box در اندروید resolver ندارد؛ دامنه‌ی سرور را خود برنامه resolve می‌کند
-      final r = await _withIp(sb);
-      if (r == null) return -1;
-      sb = r;
+    final resolved = await _withIp(sb);
+    if (resolved != null) {
+      sb = resolved;
+    } else if (Platform.isAndroid) {
+      return -1;
     }
     final epoch = _pingEpoch;
     await _winSem.acquire();
@@ -916,8 +1094,9 @@ class VpnService with WidgetsBindingObserver {
       lastError = 'sing-box در این مسیر پیدا نشد: $exe';
       return 'core_missing';
     }
-    final sb = parseSingboxLink(link);
-    if (sb == null) return 'bad_link';
+    final sb0 = parseSingboxLink(link);
+    if (sb0 == null) return 'bad_link';
+    final sb = (await _withIp(sb0)) ?? sb0;
     final conf = buildSingboxConfig(sb, httpPort: 10809, socksPort: 10808, template: Cores.templateFor(link));
     if (conf == null) return 'bad_link';
     try {
@@ -959,15 +1138,13 @@ class VpnService with WidgetsBindingObserver {
     status.value = const VpnStatus(Phase.on);
     _tick?.cancel();
     final sw = Stopwatch()..start();
-    // sing-box آمار ترافیک را از این مسیر نمی‌دهد؛ فقط مدت اتصال به‌روز می‌شود
+
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (status.value.phase == Phase.on) status.value = VpnStatus(Phase.on, seconds: sw.elapsedMilliseconds ~/ 1000);
     });
     return null;
   }
 
-  // ---------- sing-box (اندروید): زنجیره‌ی  VPN ← Xray ← SOCKS محلی ← sing-box ----------
-  // باینری sing-box به شکل libsingbox.so داخل APK است (tools/get_singbox.py android) و از پوشه‌ی کتابخانه‌های بومی اجرا می‌شود.
   Future<void> _killSb() async {
     final p = _sbProc;
     _sbProc = null;
@@ -986,7 +1163,6 @@ class VpnService with WidgetsBindingObserver {
     _sbCfg = null;
   }
 
-  // دامنه‌ی سرور → IP (اول DNS سیستم، بعد DoH). null = resolve نشد.
   Future<SingboxLink?> _withIp(SingboxLink l) async {
     final h = l.host;
     if (h.isEmpty) return null;
@@ -1064,18 +1240,14 @@ class VpnService with WidgetsBindingObserver {
   Future<String?> _attemptSingboxAndroid(Map<String, dynamic> cfg, String link) async {
     final exe = AndroidVpn.singboxPath;
     if (exe == null) {
-      lastError = 'libsingbox.so داخل این APK نیست (مسیر کتابخانه‌ها: ${AndroidVpn.nativeLibDir ?? 'نامشخص'})';
+      lastError = 'libsingbox.so کنار کتابخانه‌های برنامه پیدا نشد (${AndroidVpn.libDiag}). نسخه‌ی کامل (universal یا مخصوص معماری گوشی) را نصب کن؛ نه «شبیه ساز».';
       return 'core_missing';
     }
     final sb0 = parseSingboxLink(link);
     if (sb0 == null) return 'bad_link';
     note.value = 'در حال پیدا کردن آدرس سرور...';
-    final sb = await _withIp(sb0);
+    final sb = (await _withIp(sb0)) ?? sb0;
     if (_cancel) return _cancelCode();
-    if (sb == null) {
-      lastError = 'resolve نشد: ${sb0.host}';
-      return 'server_dns';
-    }
     await _killSb();
     final httpPort = await _freePort();
     final socksPort = await _freePort();
@@ -1115,20 +1287,20 @@ class VpnService with WidgetsBindingObserver {
       lastError = _lastLines(log).isEmpty ? 'هسته بدون خروجی بسته شد یا پورت باز نشد' : _lastLines(log);
       return _sbDead ? 'core_failed' : 'core_timeout';
     }
-    // ۱) تونل sing-box تا سرور و اینترنت: مستقیم از پروکسی محلی sing-box (بدون VPN) تست می‌شود
+
     note.value = 'در حال تست مسیر سرور...';
     var ms = -1;
-    for (var k = 0; k < 2 && !_cancel && !_sbDead; k++) {
-      ms = await Api.reachMs(proxy: '127.0.0.1:$httpPort', timeout: 6);
-      if (ms >= 1 && ms <= 8000) break;
+    for (var k = 0; k < 3 && !_cancel && !_sbDead; k++) {
+      ms = await Api.reachMs(proxy: '127.0.0.1:$httpPort', timeout: 9);
+      if (ms >= 1 && ms <= 9000) break;
     }
     if (_cancel) return _cancelCode();
-    if (ms < 1 || ms > 8000) {
+    if (ms < 1 || ms > 9000) {
       final l = _lastLines(log);
       lastError = l.isEmpty ? 'هسته بالا آمد ولی از سرور جوابی نیامد' : l;
       return _sbDead ? 'core_failed' : 'tunnel_no_internet';
     }
-    // ۲) VPN اندروید (Xray) با خروجی SOCKS به sing-box؛ خود برنامه از VPN مستثنا است
+
     note.value = 'در حال برقراری VPN...';
     bool ok;
     _askingPermission = true;
@@ -1146,7 +1318,7 @@ class VpnService with WidgetsBindingObserver {
       await _killSb();
       return 'timeout';
     }
-    // ۳) کل زنجیره (Xray ← sing-box ← سرور ← اینترنت) از ورودی HTTP محلیِ Xray
+
     var pm = -1;
     for (var k = 0; k < 3 && !_cancel && !_sbDead; k++) {
       pm = await Api.reachMs(proxy: '127.0.0.1:10809', timeout: 6);
@@ -1160,13 +1332,14 @@ class VpnService with WidgetsBindingObserver {
     return null;
   }
 
-  /// ویندوز / مک / لینوکس: سه پروفایل از سخت‌ترین به ساده‌ترین؛ کاربر چیزی متوجه نمی‌شود.
   Future<String?> _attemptWindows(String link) async {
     var last = 'no_internet';
-    for (var profile = 0; profile < 3; profile++) {
+    for (final profile in const [2, 3, 1]) {
       if (_cancel) return _cancelCode();
+      _alog('روش «${profileName(profile)}»');
       final r = await _attemptDesktopOnce(link, profile);
       if (r == null) return null;
+      _alog('روش «${profileName(profile)}» ناموفق [$r]');
       if (r == 'bad_link' || r == 'no_core' || _cancel) return r;
       last = r;
       try {
@@ -1182,11 +1355,10 @@ class VpnService with WidgetsBindingObserver {
       link,
       httpPort: 10809,
       socksPort: 10808,
-      dns: _dnsXray(),
-      enableFragment: true,
+      dns: profile == 1 ? _dnsXray() : const <String>[],
       profile: profile,
       upstreamProxy: Store.upstreamProxyEnabled ? Store.upstreamProxy : null,
-      tune: true,
+      tune: profile != 3,
     );
     if (conf == null) return 'bad_link';
     final exe = _xrayExe;
@@ -1277,13 +1449,17 @@ class VpnService with WidgetsBindingObserver {
   }
 
   Future<void> _setProxy(bool on) async {
+
+    if (on && !Store.getBool('sysProxy', true)) return;
+    // تونل‌سازی جداگانه «فقط انتخاب‌شده‌ها»: پروکسی سیستم روشن نمی‌شود؛ برنامه‌ها با «اجرا با تونل» وصل می‌شوند
+    if (on && AppTunnel.mode == TunnelMode.only) return;
     if (Platform.isWindows) {
       const key = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
       await Process.run('reg', ['add', key, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', on ? '1' : '0', '/f']);
       if (on) {
-        // فعال‌سازی هم‌زمان پروکسی HTTP و SOCKS5 در تنظیمات اینترنت ویندوز
+
         await Process.run('reg', ['add', key, '/v', 'ProxyServer', '/t', 'REG_SZ', '/d', 'http=127.0.0.1:10809;https=127.0.0.1:10809;socks=127.0.0.1:10808', '/f']);
-        // ست کردن اتوماتیک متغیرهای محیطی برای ترمینال، گیت، نود، پایتون و ابزارهای توسعه مانند Antigravity
+
         try {
           await Process.run('reg', ['add', r'HKCU\Environment', '/v', 'HTTP_PROXY', '/t', 'REG_SZ', '/d', 'http://127.0.0.1:10809', '/f']);
           await Process.run('reg', ['add', r'HKCU\Environment', '/v', 'HTTPS_PROXY', '/t', 'REG_SZ', '/d', 'http://127.0.0.1:10809', '/f']);
@@ -1307,11 +1483,10 @@ class VpnService with WidgetsBindingObserver {
     try {
       await Process.run(exe, args);
     } catch (_) {
-      // ابزار روی این سیستم نیست؛ بقیه‌ی روش‌ها امتحان می‌شوند
+
     }
   }
 
-  /// مک: پروکسی HTTP/HTTPS و SOCKS روی همه‌ی سرویس‌های شبکه (Wi‑Fi، Ethernet و ...).
   Future<void> _setProxyMac(bool on) async {
     try {
       final r = await Process.run('networksetup', ['-listallnetworkservices']);
@@ -1334,7 +1509,6 @@ class VpnService with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  /// لینوکس: GNOME (gsettings) و KDE (kwriteconfig)؛ هرکدام در دسترس بود اعمال می‌شود.
   Future<void> _setProxyLinux(bool on) async {
     const g = 'org.gnome.system.proxy';
     if (on) {
@@ -1387,6 +1561,10 @@ class VpnService with WidgetsBindingObserver {
 
   Future<void> disconnect() async {
     _cancel = true;
+    if (SimEnv.active) {
+      _afterDisconnected();
+      return;
+    }
     if (Platform.isAndroid) {
       await _android.stop();
       await _killSb();
@@ -1403,5 +1581,46 @@ class VpnService with WidgetsBindingObserver {
     } else {
       status.value = VpnStatus.idle;
     }
+  }
+}
+
+String connReasonFa(String code) {
+  switch (code) {
+    case 'no_internet':
+      return 'تونل وصل شد ولی اینترنت واقعی عبور نکرد';
+    case 'no_data':
+      return 'تونل وصل شد و درخواست کوچک جواب داد ولی دانلود/آپلود واقعی عبور نکرد (MTU یا قطع داده)';
+    case 'timeout':
+      return 'هسته در ۱۰ ثانیه بالا نیامد';
+    case 'core_failed':
+      return 'هسته بالا آمد و بلافاصله بسته شد (کانفیگ/لینک مشکل دارد)';
+    case 'core_timeout':
+      return 'هسته اجرا شد ولی پورت محلی آماده نشد';
+    case 'core_exec':
+      return 'اجرای هسته روی این دستگاه ممکن نشد';
+    case 'core_missing':
+      return 'هسته‌ی این پروتکل در نسخه‌ی برنامه نیست';
+    case 'no_core':
+      return 'فایل هسته‌ی اتصال پیدا نشد';
+    case 'tunnel_no_internet':
+      return 'هسته sing-box بالا آمد ولی سرور جواب نداد (پورت/رمز/UDP یا فیلترینگ)';
+    case 'chain_failed':
+      return 'VPN بالا آمد ولی مسیر تا sing-box جواب نداد';
+    case 'server_dns':
+      return 'آدرس (دامنه) سرور resolve نشد';
+    case 'permission':
+      return 'کاربر دسترسی VPN را نداد';
+    case 'bad_link':
+      return 'لینک کانفیگ معتبر نیست';
+    case 'core_disabled':
+      return 'هسته توسط ادمین غیرفعال است';
+    case 'no_valid_ping':
+      return 'هیچ کانفیگی پینگ معتبر نداشت';
+    case 'no_config':
+      return 'کانفیگی دریافت نشده بود';
+    case 'awg_unsupported':
+      return 'AmneziaWG در این پلتفرم پشتیبانی نمی‌شود';
+    default:
+      return 'خطای نامشخص';
   }
 }

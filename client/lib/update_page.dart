@@ -326,10 +326,10 @@ class _UpdatePageState extends State<UpdatePage> {
 
   String _friendly(Object e) {
     final t = '$e';
-    if (t.contains('release_not_found_token')) return 'ریلیزی در مخزن $kUpdateRepo پیدا نشد؛ هنوز نسخه‌ای منتشر نشده یا مخزن در دسترس نیست.';
-    if (t.contains('bad_token')) return 'توکن گیت‌هاب نامعتبر است.';
-    if (t.contains('rate_limited')) return 'محدودیت درخواست GitHub پر شده؛ کمی بعد دوباره تلاش کن.';
-    if (t.contains('forbidden')) return 'دسترسی به GitHub رد شد (403)؛ کمی بعد دوباره تلاش کن.';
+    if (t.contains('release_not_found_token')) return 'ریلیزی در مخزن $kUpdateRepo پیدا نشد؛ هنوز نسخه‌ای منتشر نشده یا توکن پشتیبان دسترسی ندارد.';
+    if (t.contains('bad_token')) return 'توکن گیت‌هاب نامعتبر است؛ در اپ ادمین توکن را اصلاح کن.';
+    if (t.contains('rate_limited')) return 'محدودیت درخواست GitHub پر شده؛ کمی بعد دوباره تلاش کن (توکن پشتیبان اپ ادمین هم بررسی شود).';
+    if (t.contains('forbidden')) return 'دسترسی به GitHub رد شد (403)؛ توکن گیت‌هاب را در اپ ادمین بررسی کن.';
     if (t.contains('release_not_found')) return 'ریلیزی در مخزن $kUpdateRepo پیدا نشد؛ هنوز نسخه‌ای منتشر نشده است.';
     if (e is SocketException || e is TimeoutException || t.contains('HandshakeException')) {
       return 'اتصال به GitHub برقرار نشد؛ اینترنت را بررسی کن.';
@@ -438,7 +438,7 @@ class _UpdatePageState extends State<UpdatePage> {
           girl,
           const SizedBox(height: 18),
           _title('Up to date!', color: _cyan),
-          _fa14('شما در آخرین نسخه هستید${_info == null ? '' : ' (نسخه ${_fa(_info!.versionName)})'}'),
+          _fa14('شما در آخرین نسخه هستید'),
           const SizedBox(height: 20),
           _PixelButton(label: 'بررسی دوباره', onTap: _check),
         ];
@@ -449,7 +449,7 @@ class _UpdatePageState extends State<UpdatePage> {
           girl,
           const SizedBox(height: 18),
           _title('Found!', color: _cyan),
-          _fa14('پیدا شد! نسخه‌ی جدید ${_fa(r.version)}$mb'),
+          _fa14('به‌روزرسانی جدید ${_fa(r.version)}$mb'),
           _fa14('نسخه‌ی فعلی: ${_fa(_info?.versionName ?? '')}', color: const Color(0xFF8FA6CC)),
           const SizedBox(height: 22),
           Row(children: [

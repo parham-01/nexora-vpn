@@ -1,20 +1,3 @@
-// Nexora VPN — Cloudflare Worker relay (version 1)
-//
-// فقط درخواست‌های ورود/حساب/لیست سرورها از این رله رد می‌شوند، نه ترافیک VPN.
-// Only sign-in / account / server-list requests use this relay, never VPN traffic.
-//
-// ===== چی باید جایگزین بشه؟ / WHAT TO REPLACE =====
-//  1) این کد را کامل جایگزین کد پیش‌فرض Worker کن (Edit code ← Deploy).
-//  2) Worker ← Settings ← Variables and Secrets ← Add:
-//        Type: Secret     Name: RELAY_SECRET     Value: <یک رمز دلخواه، مثلا ۳۲ حرف>
-//  3) آدرس رله‌ای که داخل اپ می‌گذاری:
-//        https://WORKER.ACCOUNT.workers.dev/?secret=SECRET
-//     WORKER.ACCOUNT ← همان آدرسی که کلادفلر بعد از Deploy نشانت می‌دهد
-//                      (مثلا relay.myname.workers.dev؛ اگر Worker را «relay» نام بگذاری،
-//                      فقط myname را با زیردامنه‌ی حساب خودت جایگزین کن)
-//     SECRET         ← دقیقا همان مقدار RELAY_SECRET
-//  4) در اپ: گزینه‌ها ← رله‌ی شخصی ← آدرس را بگذار ← «تست سلامت رله».
-
 const HOP = new Set([
   "host", "connection", "keep-alive", "transfer-encoding", "upgrade",
   "proxy-authorization", "proxy-authenticate", "te", "trailer",
@@ -55,7 +38,6 @@ export default {
       return fail(403, "wrong secret");
     }
 
-    // Health check used by the app's «تست سلامت رله» button.
     if (self.searchParams.has("health")) {
       return new Response(JSON.stringify({ relay: "nexora-vpn", version: 1, ready: true }), {
         headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -71,7 +53,6 @@ export default {
     if (privateHost(dest.hostname)) return fail(403, "private host");
     if (dest.hostname === self.hostname) return fail(403, "loop");
 
-    // Optional: lock the relay to specific hosts, e.g. env var ALLOW = "firefox.com,mozilla.com,mozilla.org"
     if (env.ALLOW) {
       const ok = String(env.ALLOW).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
         .some((d) => dest.hostname === d || dest.hostname.endsWith("." + d));

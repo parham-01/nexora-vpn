@@ -26,7 +26,54 @@ for name in ('build.gradle.kts', 'build.gradle'):
     g = re.sub(r'minSdk(Version)?\s*=?\s*(flutter\.minSdkVersion|\d+)', lambda m: min_sdk, g, count=1)
     packaging = 'packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols.add("**/libsingbox.so") } }' if kts else 'packagingOptions { jniLibs { useLegacyPackaging = true; keepDebugSymbols.add("**/libsingbox.so") } }'
     g = re.sub(r'(android\s*\{)', lambda m: m.group(1) + '\n    ' + packaging, g, count=1)
+    if 'useLegacyPackaging' not in g:
+        sys.exit('patch_android: could not add useLegacyPackaging to ' + path + ' (libsingbox.so would not be extracted)')
     open(path, 'w', encoding='utf8').write(g)
+
+
+# ---------- رفع خطای checkReleaseAarMetadata (file_picker با android-34 ساخته شده ولی flutter_plugin_android_lifecycle حداقل 36 می‌خواهد) ----------
+# compileSdk همه‌ی پلاگین‌های اندروید (به‌جز خود :app) روی 36 می‌رود؛ بالاتر بردن compileSdk فقط API جدیدتر در دسترس می‌گذارد و رفتار اجرا را عوض نمی‌کند.
+SDK_FIX_KTS = """
+// NEXORA: compileSdk پلاگین‌های قدیمی (مثل file_picker) را روی 36 می‌بریم
+subprojects {
+    val nexoraFixSdk: Project.() -> Unit = {
+        if (name != "app") {
+            val ext = extensions.findByName("android")
+            if (ext != null) {
+                try {
+                    val m = ext.javaClass.methods.firstOrNull { it.name == "compileSdkVersion" && it.parameterTypes.size == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType }
+                    if (m != null) {
+                        m.invoke(ext, 36)
+                    } else {
+                        ext.javaClass.methods.firstOrNull { it.name == "setCompileSdkVersion" && it.parameterTypes.size == 1 && it.parameterTypes[0] == String::class.java }?.invoke(ext, "android-36")
+                    }
+                } catch (e: Exception) {
+                    println("nexora: compileSdk override failed for $name: $e")
+                }
+            }
+        }
+    }
+    if (state.executed) nexoraFixSdk() else afterEvaluate { nexoraFixSdk() }
+}
+"""
+SDK_FIX_GROOVY = """
+// NEXORA: compileSdk پلاگین‌های قدیمی (مثل file_picker) را روی 36 می‌بریم
+subprojects {
+    def nexoraFixSdk = { p ->
+        if (p.name != 'app' && p.hasProperty('android')) {
+            try { p.android.compileSdkVersion 36 } catch (Throwable e) { println("nexora: compileSdk override failed for ${p.name}: ${e}") }
+        }
+    }
+    if (project.state.executed) { nexoraFixSdk(project) } else { project.afterEvaluate { nexoraFixSdk(project) } }
+}
+"""
+for name, snippet in (('build.gradle.kts', SDK_FIX_KTS), ('build.gradle', SDK_FIX_GROOVY)):
+    path = os.path.join(app, 'android', name)
+    if not os.path.exists(path):
+        continue
+    g = open(path, encoding='utf8').read()
+    if 'nexoraFixSdk' not in g:
+        open(path, 'w', encoding='utf8').write(g.rstrip('\n') + '\n' + snippet)
 
 
 # ---------- رفع خطای R8 (Missing class ... mlkit.vision.text.chinese/devanagari/japanese/korean) ----------

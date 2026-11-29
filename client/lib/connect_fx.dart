@@ -8,7 +8,7 @@ import 'vpn_service.dart';
 const Color _green = Color(0xFF29E07F);
 const Color _red = Color(0xFFFF5B5B);
 
-/// کارت شیشه‌ای مراحل اتصال: ساخت تونل شخصی → تست پینگ DNS → تست پینگ کانفیگ → اتصال.
+/// کارت شیشه‌ای مراحل اتصال: ساخت تونل شخصی → بررسی مسیر امن → تست پینگ کانفیگ → اتصال.
 /// روی اندروید، ویندوز، لینوکس و مک یکسان کار می‌کند؛ روی گوشی‌های ضعیف (حالت lite) بلور و درخشش خاموش می‌شود.
 class ConnectStages extends StatelessWidget {
   const ConnectStages({super.key});
@@ -45,7 +45,7 @@ class _StageCardState extends State<_StageCard> with SingleTickerProviderStateMi
 
   static const List<String> _heads = [
     'در حال ساخت تونل شخصی…',
-    'در حال تست پینگ DNS…',
+    'در حال بررسی مسیر امن…',
     'در حال تست پینگ واقعی (Relay)…',
     'در حال برقراری اتصال امن…',
   ];

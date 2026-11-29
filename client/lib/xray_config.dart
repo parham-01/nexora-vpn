@@ -294,6 +294,7 @@ Map<String, dynamic> mobileBaseConfig() {
         'settings': proto == 'socks' ? {'auth': 'noauth', 'udp': true, 'userLevel': 8} : {'userLevel': 8},
         'sniffing': {
           'enabled': true,
+          'routeOnly': true,
           'destOverride': ['http', 'tls']
         },
       };
@@ -302,7 +303,7 @@ Map<String, dynamic> mobileBaseConfig() {
     'stats': {},
     'policy': {
       'levels': {
-        '8': {'connIdle': 300, 'uplinkOnly': 1, 'downlinkOnly': 1, 'statsUserUplink': false, 'statsUserDownlink': false, 'bufferSize': 10}
+        '8': {'connIdle': 300, 'uplinkOnly': 1, 'downlinkOnly': 1, 'statsUserUplink': false, 'statsUserDownlink': false, 'bufferSize': 128, 'handshake': 4}
       },
       'system': {'statsOutboundUplink': true, 'statsOutboundDownlink': true}
     },
@@ -314,7 +315,7 @@ Map<String, dynamic> mobileBaseConfig() {
       {'tag': 'direct', 'protocol': 'freedom', 'settings': {}},
       {'tag': 'block', 'protocol': 'blackhole', 'settings': {}},
     ],
-    'routing': {'domainStrategy': 'IPIfNonMatch', 'rules': []},
+    'routing': {'domainStrategy': 'AsIs', 'rules': []},
   };
 }
 
@@ -366,7 +367,45 @@ const List<List<String>> _kDnsSets = [
   ['94.140.14.14', '94.140.15.15'],
 ];
 
+Map<String, dynamic> applySpeedTuning(Map<String, dynamic> cfg) {
+  final pol = cfg['policy'] is Map ? Map<String, dynamic>.from(cfg['policy'] as Map) : <String, dynamic>{};
+  final levels = pol['levels'] is Map ? Map<String, dynamic>.from(pol['levels'] as Map) : <String, dynamic>{};
+  for (final k in const ['0', '8']) {
+    final lv = levels[k] is Map ? Map<String, dynamic>.from(levels[k] as Map) : <String, dynamic>{};
+    lv['bufferSize'] = 128;
+    lv['handshake'] = 4;
+    lv['connIdle'] = lv['connIdle'] ?? 300;
+    levels[k] = lv;
+  }
+  pol['levels'] = levels;
+  final sys = pol['system'] is Map ? Map<String, dynamic>.from(pol['system'] as Map) : <String, dynamic>{};
+  sys['statsOutboundUplink'] = true;
+  sys['statsOutboundDownlink'] = true;
+  pol['system'] = sys;
+  cfg['policy'] = pol;
+  final ins = List<dynamic>.from(cfg['inbounds'] as List? ?? []);
+  for (var i = 0; i < ins.length; i++) {
+    final n = ins[i];
+    if (n is Map && n['sniffing'] is Map) {
+      final m = Map<String, dynamic>.from(n);
+      final sn = Map<String, dynamic>.from(m['sniffing'] as Map);
+      sn['routeOnly'] = true;
+      m['sniffing'] = sn;
+      ins[i] = m;
+    }
+  }
+  if (ins.isNotEmpty) cfg['inbounds'] = ins;
+  final r = Map<String, dynamic>.from(cfg['routing'] as Map? ?? {});
+  final rj = jsonEncode(r['rules'] ?? const []);
+  if (!rj.contains('geoip') && !rj.contains('geosite') && !rj.contains('"ip"') && !rj.contains('"domain"')) {
+    r['domainStrategy'] = 'AsIs';
+  }
+  cfg['routing'] = r;
+  return cfg;
+}
+
 Map<String, dynamic> applyUserTuning(Map<String, dynamic> cfg) {
+  applySpeedTuning(cfg);
   final outs = List<dynamic>.from(cfg['outbounds'] as List? ?? []);
   if (!outs.any((o) => o is Map && o['tag'] == 'block')) outs.add({'tag': 'block', 'protocol': 'blackhole', 'settings': {}});
   final rules = <Map<String, dynamic>>[];

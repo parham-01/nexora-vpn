@@ -3,6 +3,14 @@ name: build
 on:
   workflow_dispatch:
     inputs:
+      sb_url:
+        description: Supabase Project URL
+        required: true
+        default: 'https://wduhnvfezwckmyihxxpy.supabase.co'
+      sb_key:
+        description: Supabase anon/publishable key
+        required: false
+        default: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndkdWhudmZlendja215aWh4eHB5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1OTMxNzYsImV4cCI6MjExMTE2OTE3Nn0.d8uiO2BMoXjc14AmmfvTBqk4MwP0WlWeEsqs8e3yfG0'
       android:
         description: Build Android APK
         type: boolean
@@ -23,6 +31,10 @@ on:
         description: Build macOS (universal; macOS runner = 10x minutes, keep off unless needed)
         type: boolean
         default: false
+      simulator:
+        description: Build only the simulator (fast)
+        type: boolean
+        default: false
       aab:
         description: Also build Google Play AAB (extra ~10 min)
         type: boolean
@@ -33,13 +45,85 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  simulator:
+    if: ${{ inputs.simulator }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SB_URL: ${{ inputs.sb_url }}
+      SB_KEY: ${{ inputs.sb_key }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Unpack project bundle (if the repo was pushed as one bundle)
+        shell: bash
+        run: |
+          if [ -f nexora-src.zip ]; then
+            python3 - <<'PY'
+          import zipfile, os
+          z = zipfile.ZipFile('nexora-src.zip')
+          z.extractall('.')
+          for i in z.infolist():
+              if i.filename.endswith('.sh') and os.path.exists(i.filename):
+                  os.chmod(i.filename, 0o755)
+          PY
+          fi
+      - name: Download world map data
+        shell: bash
+        run: |
+          mkdir -p client/assets/geo
+          curl -fsSL --retry 3 --max-time 60 -o client/assets/geo/countries-110m.json https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json || rm -f client/assets/geo/countries-110m.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Cache Gradle
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-sim-${{ runner.os }}-${{ hashFiles('simulator/pubspec.yaml', 'tools/patch_android.py') }}
+          restore-keys: gradle-sim-${{ runner.os }}-
+      - name: Build simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ -f keystore/parham-upload.jks ] && [ -f keystore/key.txt ]; then
+            export KEYSTORE_PATH="$PWD/keystore/parham-upload.jks"
+            export KEYSTORE_PASSWORD="$(grep '^password=' keystore/key.txt | cut -d= -f2-)"
+            export KEY_PASSWORD="$KEYSTORE_PASSWORD"
+            export KEY_ALIAS="$(grep '^alias=' keystore/key.txt | cut -d= -f2-)"
+          fi
+          BN="${{ github.run_number }}"
+          bash tools/prepare_simulator.sh
+          bash tools/scaffold.sh simulator android
+          python3 tools/patch_android.py simulator "شبیه ساز"
+          bash tools/add_font.sh simulator
+          (cd client && flutter pub get)
+          (cd simulator && flutter pub get)
+          (cd simulator && flutter build apk --release --build-number="$BN" --target-platform android-arm64 --dart-define=SB_URL=$SB_URL --dart-define=SB_KEY=$SB_KEY)
+          cp simulator/build/app/outputs/flutter-apk/app-release.apk "out/شبیه ساز.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
   android:
-    if: ${{ inputs.android }}
+    if: ${{ inputs.android && !inputs.simulator }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
       contents: write
     env:
+      SB_URL: ${{ inputs.sb_url }}
+      SB_KEY: ${{ inputs.sb_key }}
       TUNNEL_DOMAIN: ${{ vars.TUNNEL_DOMAIN }}
       TUNNEL_PUBKEY: ${{ vars.TUNNEL_PUBKEY }}
     steps:
@@ -116,7 +200,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('client/pubspec.yaml', 'tools/patch_android.py') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('client/pubspec.yaml', 'admin/pubspec.yaml', 'simulator/pubspec.yaml', 'simulator/lib/main.dart', 'tools/patch_android.py') }}
           restore-keys: gradle-${{ runner.os }}-
       - name: Signing key (Google Play upload key)
         shell: bash
@@ -166,7 +250,7 @@ jobs:
           export KEY_PASSWORD="$KS_PASS"
           export KEY_ALIAS="$KS_ALIAS"
           BN="${{ github.run_number }}"
-          DEFS="--dart-define=TUNNEL_DOMAIN=${TUNNEL_DOMAIN:-} --dart-define=TUNNEL_PUBKEY=${TUNNEL_PUBKEY:-} --dart-define=UPDATE_REPO=parham-01/nexora-vpn"
+          DEFS="--dart-define=SB_URL=$SB_URL --dart-define=SB_KEY=$SB_KEY --dart-define=TUNNEL_DOMAIN=${TUNNEL_DOMAIN:-} --dart-define=TUNNEL_PUBKEY=${TUNNEL_PUBKEY:-} --dart-define=UPDATE_REPO=parham-01/nexora-vpn"
           stopg() { pkill -f 'GradleDaemon|KotlinCompileDaemon' || true; sleep 2; free -h || true; }
           pip install pillow --quiet || pip install --break-system-packages pillow --quiet
           bash tools/scaffold.sh client android
@@ -175,6 +259,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do test -s "client/android/app/src/main/jniLibs/$abi/libsingbox.so" || { echo "::error::libsingbox.so missing for $abi"; exit 1; }; done
           python3 tools/prepare_firefox_android.py client
           python3 tools/prepare_updater_android.py client
+          python3 tools/prepare_apps_android.py client
           mkdir -p client/android/app/libs
           LIBV2RAY_TAG="v26.10.17"
           LIBV2RAY_SHA="$(git ls-remote https://github.com/2dust/AndroidLibXrayLite "refs/tags/${LIBV2RAY_TAG}" "refs/tags/${LIBV2RAY_TAG}^{}" | sort -k2 | tail -1 | cut -f1)"
@@ -209,15 +294,37 @@ jobs:
           python3 tools/apply_icon.py client android
           bash tools/add_font.sh client
           bash tools/add_pixel_font.sh client
+          bash tools/scaffold.sh admin android
+          python3 tools/patch_android.py admin "NEXORA Admin"
+          bash tools/add_font.sh admin
+          bash tools/prepare_simulator.sh
+          bash tools/scaffold.sh simulator android
+          python3 tools/patch_android.py simulator "شبیه ساز"
+          bash tools/add_font.sh simulator
           (cd client && flutter pub get)
+          (cd admin && flutter pub get)
+          (cd simulator && flutter pub get)
           (cd client && flutter build apk --release --build-name="1.0.$BN" --build-number="$BN" --target-platform "android-arm,android-arm64,android-x64" $DEFS)
           cp client/build/app/outputs/flutter-apk/app-release.apk "out/NEXORA-VPN-Android-universal.apk"
+          # هسته‌ی sing-box باید داخل APK باشد و «فشرده/قابل استخراج» (نه Stored) تا اندروید کنار کتابخانه‌ها بیرونش بیاورد
+          unzip -l out/NEXORA-VPN-Android-universal.apk | grep libsingbox.so
+          test "$(unzip -l out/NEXORA-VPN-Android-universal.apk | grep -c libsingbox.so)" -ge 3 || { echo "::error::libsingbox.so is not in all ABIs of the APK"; exit 1; }
+          unzip -v out/NEXORA-VPN-Android-universal.apk | grep libsingbox.so | grep -q Defl || { echo "::error::libsingbox.so is stored uncompressed: legacy packaging was not applied"; exit 1; }
           stopg
           (cd client && flutter build apk --release --split-per-abi --build-name="1.0.$BN" --build-number="$BN" --target-platform "android-arm,android-arm64,android-x64" $DEFS)
           cp client/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "out/NEXORA-VPN-Android-arm64-v8a.apk"
           cp client/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "out/NEXORA-VPN-Android-armeabi-v7a.apk"
           cp client/build/app/outputs/flutter-apk/app-x86_64-release.apk "out/NEXORA-VPN-Android-x86_64.apk"
           rm -rf client/build client/android/.gradle client/android/app/.cxx
+          stopg
+          df -h /
+          (cd admin && flutter build apk --release --build-number="$BN" --target-platform "android-arm,android-arm64,android-x64" $DEFS)
+          cp admin/build/app/outputs/flutter-apk/app-release.apk "out/NEXORA-Admin-Android-universal.apk"
+          rm -rf admin/build admin/android/.gradle admin/android/app/.cxx
+          stopg
+          (cd simulator && flutter build apk --release --build-number="$BN" --target-platform "android-arm,android-arm64,android-x64" $DEFS)
+          cp simulator/build/app/outputs/flutter-apk/app-release.apk "out/شبیه ساز.apk"
+          rm -rf simulator/build simulator/android/.gradle simulator/android/app/.cxx
           stopg
           df -h /
           if [ "${{ inputs.aab }}" = "true" ]; then
@@ -250,14 +357,21 @@ jobs:
           TAG="v1.0.${{ github.run_number }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --latest || sleep 8
           gh release upload "$TAG" out/NEXORA-VPN-Android-*.apk --repo "${{ github.repository }}" --clobber
+          DRAFT_ID=$(gh api repos/${{ github.repository }}/releases --jq '.[] | select(.draft == true) | .id' | head -1)
+          if [ -n "$DRAFT_ID" ]; then
+            echo "Draft release found (ID $DRAFT_ID), uploading APKs directly..."
+            gh release upload "$DRAFT_ID" out/NEXORA-VPN-Android-*.apk --repo "${{ github.repository }}" --clobber || true
+          fi
 
   windows:
-    if: ${{ inputs.windows }}
+    if: ${{ inputs.windows && !inputs.simulator }}
     permissions:
       contents: write
     runs-on: windows-latest
     timeout-minutes: 45
     env:
+      SB_URL: ${{ inputs.sb_url }}
+      SB_KEY: ${{ inputs.sb_key }}
     steps:
       - uses: actions/checkout@v5
       - name: Unpack project bundle (if the repo was pushed as one bundle)
@@ -334,11 +448,11 @@ jobs:
           bash tools/add_font.sh client
           bash tools/add_pixel_font.sh client
           sed -i 's/L"parham_client"/L"NEXORA VPN"/' client/windows/runner/main.cpp
-          sed -i 's/Win32Window::Size size(1280, 720)/Win32Window::Size size(1120, 760)/' client/windows/runner/main.cpp
+          sed -i 's/Win32Window::Size size(1280, 720)/Win32Window::Size size(1180, 760)/' client/windows/runner/main.cpp
           sed -i 's/Parham VPN/NEXORA VPN/g; s/parham_client/NEXORA VPN/g' client/windows/runner/Runner.rc || true
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '/flutter_v2ray/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build windows --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
+          (cd client && flutter pub get && flutter build windows --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
           mkdir -p client/build/windows/x64/runner/Release/firefox-core
           cp firefox-core-build/*.exe client/build/windows/x64/runner/Release/firefox-core/
           mkdir -p stage/NEXORA-VPN-Windows
@@ -376,12 +490,14 @@ jobs:
           gh release upload "$TAG" out/* --repo "${{ github.repository }}" --clobber
 
   linux:
-    if: ${{ inputs.linux }}
+    if: ${{ inputs.linux && !inputs.simulator }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
+      SB_URL: ${{ inputs.sb_url }}
+      SB_KEY: ${{ inputs.sb_key }}
     steps:
       - uses: actions/checkout@v5
       - name: Unpack project bundle (if the repo was pushed as one bundle)
@@ -444,7 +560,7 @@ jobs:
           sed -i 's/"parham_client"/"NEXORA VPN"/g' client/linux/runner/my_application.cc || true
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '/flutter_v2ray/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build linux --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
+          (cd client && flutter pub get && flutter build linux --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
           B=client/build/linux/x64/release/bundle
           mkdir -p "$B/firefox-core" "$B/xray"
           cp firefox-core-build/nexora-vpn-core "$B/firefox-core/" && chmod +x "$B/firefox-core/nexora-vpn-core"
@@ -472,12 +588,14 @@ jobs:
           gh release upload "$TAG" out/* --repo "${{ github.repository }}" --clobber
 
   linux_arm64:
-    if: ${{ inputs.linux && inputs.linux_arm64 }}
+    if: ${{ inputs.linux && inputs.linux_arm64 && !inputs.simulator }}
     permissions:
       contents: write
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
+      SB_URL: ${{ inputs.sb_url }}
+      SB_KEY: ${{ inputs.sb_key }}
     steps:
       - uses: actions/checkout@v5
       - name: Unpack project bundle (if the repo was pushed as one bundle)
@@ -541,7 +659,7 @@ jobs:
           sed -i 's/"parham_client"/"NEXORA VPN"/g' client/linux/runner/my_application.cc || true
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '/flutter_v2ray/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build linux --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
+          (cd client && flutter pub get && flutter build linux --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
           B=client/build/linux/arm64/release/bundle
           mkdir -p "$B/firefox-core" "$B/xray"
           cp firefox-core-build/nexora-vpn-core "$B/firefox-core/" && chmod +x "$B/firefox-core/nexora-vpn-core"
@@ -569,12 +687,14 @@ jobs:
           gh release upload "$TAG" out/* --repo "${{ github.repository }}" --clobber
 
   macos:
-    if: ${{ inputs.macos }}
+    if: ${{ inputs.macos && !inputs.simulator }}
     permissions:
       contents: write
     runs-on: macos-latest
     timeout-minutes: 45
     env:
+      SB_URL: ${{ inputs.sb_url }}
+      SB_KEY: ${{ inputs.sb_key }}
     steps:
       - uses: actions/checkout@v5
       - name: Unpack project bundle (if the repo was pushed as one bundle)
@@ -653,7 +773,7 @@ jobs:
           done
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '' '/flutter_v2ray/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build macos --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
+          (cd client && flutter pub get && flutter build macos --release --build-name="1.0.${{ github.run_number }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="1.0.${{ github.run_number }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="parham-01/nexora-vpn")
           APP="$(ls -d client/build/macos/Build/Products/Release/*.app | head -1)"
           mkdir -p "$APP/Contents/MacOS/firefox-core" "$APP/Contents/MacOS/xray" "$APP/Contents/MacOS/singbox"
           cp firefox-core-build/nexora-vpn-core "$APP/Contents/MacOS/firefox-core/"

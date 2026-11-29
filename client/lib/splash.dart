@@ -8,8 +8,9 @@ import 'name_page.dart';
 import 'nexora_logo.dart';
 import 'pages.dart';
 import 'store.dart';
+import 'api.dart';
+import 'vpn_service.dart';
 
-/// صفحه‌ی ورودی: اول لودینگ (حداکثر ۷ ثانیه) و بعد صفحه‌ی اصلی.
 class SplashGate extends StatefulWidget {
   const SplashGate({super.key});
 
@@ -54,7 +55,7 @@ class SplashPage extends StatefulWidget {
 }
 
 class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateMixin {
-  static const Duration _maxTotal = Duration(seconds: 7);
+  static const Duration _maxTotal = Duration(seconds: 9);
   static const Duration _minShow = Duration(milliseconds: 3200);
 
   late final AnimationController _fx = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
@@ -68,7 +69,7 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
-    // سقف سخت ۷ ثانیه: هرچه انجام نشده باشد رها می‌شود و برنامه باز می‌شود.
+
     _hardStop = Timer(_maxTotal, _finish);
     unawaited(_run());
   }
@@ -90,22 +91,20 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
   }
 
   Future<void> _run() async {
-    // 1) Network Check
+
     _set(0, _S.run, '', 0.06);
     final net = await _networkCheck();
     _offline = !net;
     _set(0, net ? _S.ok : _S.warn, net ? 'Online' : 'Offline', 0.38);
 
-    // 2) Ping Test
     _set(1, _S.run, '', 0.42);
     if (net) {
       final ms = await _pingTest();
-      _set(1, ms == null ? _S.warn : _S.ok, ms == null ? 'Timeout' : '$ms ms', 0.76);
+      _set(1, ms == null ? _S.warn : _S.ok, ms == null ? 'No response' : '$ms ms', 0.76);
     } else {
       _set(1, _S.warn, 'Skipped', 0.76);
     }
 
-    // 3) Starting Engine
     _set(2, _S.run, '', 0.8);
     await Future<void>.delayed(const Duration(milliseconds: 450));
     _set(2, _S.ok, 'Ready', 1);
@@ -116,38 +115,70 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
   }
 
   Future<bool> _networkCheck() async {
-    try {
-      final r = await InternetAddress.lookup('cloudflare.com').timeout(const Duration(milliseconds: 2500));
-      return r.isNotEmpty && r.first.rawAddress.isNotEmpty;
-    } catch (_) {
+    for (final h in const ['cloudflare.com', 'google.com']) {
       try {
-        final s = await Socket.connect('1.1.1.1', 443, timeout: const Duration(milliseconds: 1500));
-        s.destroy();
-        return true;
-      } catch (_) {
-        return false;
-      }
+        final r = await InternetAddress.lookup(h).timeout(const Duration(milliseconds: 2500));
+        if (r.isNotEmpty && r.first.rawAddress.isNotEmpty) return true;
+      } catch (_) {}
     }
+    return false;
   }
 
-  /// میانگین زمان اتصال TCP به چند هاست پایدار؛ null یعنی هیچ‌کدام جواب ندادند.
+  /// پینگ سریع و قابل‌اعتماد هنگام ورود: اتصال TCP مستقیم به چند سرور به‌صورت هم‌زمان.
+  /// (پینگ کامل Relay نیاز به راه‌اندازی هسته دارد و چند ثانیه طول می‌کشد؛ برای همین قبلاً همیشه Timeout می‌شد.)
   Future<int?> _pingTest() async {
-    Future<int?> probe(String host) async {
+    var list = Store.configs.value;
+    if (list.isEmpty) {
+      // اولین اجرا: لیست هنوز نرسیده؛ کمی صبر کن تا همگام شود
+      try {
+        await Api.sync().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      list = Store.configs.value;
+    }
+    final targets = <String>[];
+    void add(Map<String, dynamic> c) {
+      final hp = Api.hostPortOf('${c['link']}');
+      if (hp.isNotEmpty && !targets.contains(hp)) targets.add(hp);
+    }
+
+    if (Store.serverId.isNotEmpty) {
+      for (final x in list) {
+        if ('${x['id']}' == Store.serverId) add(x);
+      }
+    }
+    for (final x in list) {
+      if (targets.length >= 4) break;
+      add(x);
+    }
+    // اگر سرورها TCP جواب ندادند (مثل Hysteria/UDP)، حداقل کیفیت اینترنت را نشان بده
+    targets.add('1.1.1.1:443');
+
+    Future<int> one(String hp) async {
+      final i = hp.lastIndexOf(':');
+      if (i < 1) return -1;
+      final host = hp.substring(0, i);
+      final port = int.tryParse(hp.substring(i + 1)) ?? 443;
       final sw = Stopwatch()..start();
       try {
-        final s = await Socket.connect(host, 443, timeout: const Duration(milliseconds: 1800));
+        final sk = await Socket.connect(host, port, timeout: const Duration(milliseconds: 2800));
         sw.stop();
-        s.destroy();
-        return sw.elapsedMilliseconds;
+        sk.destroy();
+        return sw.elapsedMilliseconds < 1 ? 1 : sw.elapsedMilliseconds;
       } catch (_) {
-        return null;
+        return -1;
       }
     }
 
-    final results = await Future.wait([probe('1.1.1.1'), probe('8.8.8.8'), probe('9.9.9.9')]);
-    final ok = results.whereType<int>().toList();
-    if (ok.isEmpty) return null;
-    return (ok.reduce((a, b) => a + b) / ok.length).round();
+    try {
+      final res = await Future.wait([for (final t in targets) one(t)]).timeout(const Duration(seconds: 3));
+      var best = -1;
+      for (final v in res) {
+        if (Api.validPing(v) && (best < 0 || v < best)) best = v;
+      }
+      return best < 0 ? null : best;
+    } catch (_) {
+      return null;
+    }
   }
 
   void _finish() {

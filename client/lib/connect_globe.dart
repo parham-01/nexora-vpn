@@ -70,16 +70,18 @@ class ConnectGlobe {
     return _go(context, raced, errText, ctl);
   }
 
+  /// اتصال بدون صفحه‌ی تمام‌صفحه: فقط «در حال اتصال…» در خود صفحه‌ی خانه نشان داده می‌شود
+  /// و نقشه‌ی نقطه‌ای (DotMapHero) بعد از اتصال لوکیشن قبلی را به کشور جدید وصل می‌کند.
   static Future<String?> run(
     BuildContext context,
     Future<String?> Function() connect,
     String Function(String) errText,
   ) async {
-    final ctl = GlobeController();
-    // «لغو» همان لحظه جواب می‌دهد، بدون انتظار برای پایان تلاش اتصال.
-    Future<String?> raced() => Future.any<String?>([connect(), ctl.cancelled.then<String?>((_) => 'cancelled')]);
-    if (_open) return connect();
-    return _go(context, raced, errText, ctl);
+    try {
+      return await connect();
+    } catch (_) {
+      return 'error';
+    }
   }
 
   static Future<String?> _go(
@@ -161,7 +163,7 @@ class _ConnectGlobePageState extends State<ConnectGlobePage> with SingleTickerPr
 
   static const List<String> _heads = [
     'در حال ساخت تونل شخصی…',
-    'در حال تست پینگ DNS…',
+    'در حال بررسی مسیر امن…',
     'در حال تست پینگ واقعی (Relay)…',
     'در حال برقراری اتصال امن…',
   ];

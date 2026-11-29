@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 final bool kFancy = false;
 
 /// نسخه‌ی نمایشی برنامه (باید با pubspec یکی باشد)؛ در پروفایل و پنل ادمین دیده می‌شود
-const String kAppVersion = '1.0.2';
+const String kAppVersion = '1.0.3';
 
 class P {
   final Color bg, card, border, text, sub, accent, accent2;
@@ -73,6 +73,7 @@ class Store {
 
   // ---- گزینه‌های پروفایل و تنظیمات پیشرفته ----
   /// نام کاربر برای ادمین فرستاده شود؟ (پیش‌فرض بله)
+  static bool get shareName => _p.getBool('share_name') ?? true;
   static bool get confirmDisconnect => _p.getBool('confirm_disconnect') ?? false;
   /// قطع خودکار اتصال بعد از N ساعت (0 = خاموش)
   static int get autoOffHours => _p.getInt('auto_off_h') ?? 0;
@@ -341,7 +342,7 @@ class Store {
   static Future<void> setAutoTimezoneSync(bool v) => _p.setBool('auto_timezone_sync', v);
 
   static Future<void> resetSettings() async {
-    for (final k in ['autoConnect', 'notif', 'battery', 'system', 'advNotif', 'serverId', 'theme', 'lite2', 'lite3', 'stealth_fragment', 'upstream_proxy', 'upstream_proxy_on', 'auto_timezone_sync', 'confirm_disconnect', 'auto_off_h', 'usage_alert_mb', 'haptic', 'show_traffic', 'remind_h', 'total_cap_gb', 'monthly_reset', 'st_reset_at', 'dns_choice', 'block_quic', 'block_torrent', 'block_stun', 'mux_on']) {
+    for (final k in ['autoConnect', 'notif', 'battery', 'system', 'advNotif', 'serverId', 'theme', 'lite2', 'lite3', 'stealth_fragment', 'upstream_proxy', 'upstream_proxy_on', 'auto_timezone_sync', 'confirm_disconnect', 'auto_off_h', 'usage_alert_mb', 'share_name', 'haptic', 'show_traffic', 'remind_h', 'total_cap_gb', 'monthly_reset', 'st_reset_at', 'dns_choice', 'block_quic', 'block_torrent', 'block_stun', 'mux_on']) {
       await _p.remove(k);
     }
     themeMode.value = ThemeMode.dark;

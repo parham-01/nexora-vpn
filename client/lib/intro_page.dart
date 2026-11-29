@@ -645,8 +645,7 @@ const List<_TourStep> _kSteps = [
   _TourStep('home.status', 0, 'خانه', Icons.wifi_tethering_rounded, 'وضعیت اتصال', 'این برچسب میگه آماده‌ی اتصالی، در حال اتصالی یا وصل شدی. سبز یعنی امن و وصل!'),
   _TourStep('home.features', 0, 'خانه', Icons.lock_rounded, 'ویژگی‌ها', 'رمزنگاری امن، سرعت بالا و بدون محدودیت؛ سه قدرت اصلی NEXORA.', mood: CatMood.happy),
   _TourStep('home.server', 0, 'خانه', Icons.storage_rounded, 'کارت کانفیگ و سرور', 'روی این کارت بزن تا کانفیگ یا لوکیشن مورد علاقه‌ات رو عوض کنی. کانفیگ نداری؟ لمسش کن تا دریافت بشه.'),
-  _TourStep('home.connect', 0, 'خانه', Icons.power_settings_new_rounded, 'کره و سوئیچ اتصال', 'سوئیچ رو به راست بکش تا وصل بشی. همین! کره‌ی زمین هم موقع اتصال زنده میشه.', mood: CatMood.happy),
-  _TourStep('home.state', 0, 'خانه', Icons.keyboard_double_arrow_left_rounded, 'وضعیت زنده', 'اینجا راهنما و وضعیت اتصال رو می‌بینی؛ بعد از وصل شدن سرعت و حجم مصرفی هم میاد.'),
+  _TourStep('home.connect', 0, 'خانه', Icons.power_settings_new_rounded, 'کره و سوئیچ اتصال', 'سوئیچ رو بکش تا وصل بشی. همین! بعد از اتصال، مسیر سبز روی نقشه نشون میده به کجا وصل شدی.', mood: CatMood.happy),
   _TourStep('home.quality', 0, 'خانه', Icons.verified_user_rounded, 'بررسی اصالت آی‌پی', 'نمره‌ی سلامت و مشخصات آی‌پی‌ات رو تست می‌کنه؛ برای آمازون و جمینای خیلی به کار میاد.'),
   _TourStep('home.aws', 0, 'خانه', Icons.card_giftcard_rounded, 'دستیار ۱۰۰ دلار آمازون', 'آماده‌سازی خودکار و آدرس معتبر آمریکا برای ثبت‌نام بدون کارت. فقط لمسش کن!', mood: CatMood.happy),
   // ── گذار ──

@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'sim_env.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart' show Color;
 import 'store.dart';
+
+const String _sbBuildUrl = String.fromEnvironment('SB_URL', defaultValue: 'https://wduhnvfezwckmyihxxpy.supabase.co');
+const String _sbBuildKey = String.fromEnvironment('SB_KEY', defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndkdWhudmZlendja215aWh4eHB5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1OTMxNzYsImV4cCI6MjExMTE2OTE3Nn0.d8uiO2BMoXjc14AmmfvTBqk4MwP0WlWeEsqs8e3yfG0');
+String get sbUrl => _sbBuildUrl;
+String get sbKey => _sbBuildKey.trim();
 
 class Geo {
   final String ip, country, code;
@@ -102,11 +108,40 @@ class Api {
     }
   }
 
-  static String lastSyncError = '';
-  static int _cfgGen = 0;
-  static String lastEventError = '';
+  static Future<dynamic> _sb(String method, String path, {Object? body, int timeout = 15, bool retry = true}) async {
+    if (sbKey.isEmpty) throw const HttpException('no key');
+    final c = HttpClient();
+    c.connectionTimeout = const Duration(seconds: 10);
+    try {
+      final r = await c.openUrl(method, Uri.parse('$sbUrl/rest/v1/$path'));
+      r.headers.set('apikey', sbKey);
+      if (sbKey.startsWith('eyJ')) r.headers.set('authorization', 'Bearer $sbKey');
+      r.headers.set('content-type', 'application/json');
+      r.headers.set('accept', 'application/json');
+      if (body != null) r.add(utf8.encode(jsonEncode(body)));
+      final res = await r.close().timeout(Duration(seconds: timeout));
+      final text = await res.transform(utf8.decoder).join();
+      if (res.statusCode >= 400) throw HttpException('${res.statusCode} $text');
+      return text.isEmpty ? null : jsonDecode(text);
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  static Map<String, dynamic> _cfg(Map e) => {
+        'id': '${e['id']}',
+        'name': '${e['name'] ?? ''}',
+        'quotaGb': e['quota_gb'] ?? 0,
+        'expires': '${e['expires'] ?? ''}',
+        'link': '${e['link'] ?? ''}',
+        'protocol': '${e['protocol'] ?? ''}',
+        'transport': '${e['transport'] ?? ''}',
+        'country': '${e['country'] ?? ''}',
+        'code': '${e['code'] ?? ''}',
+      };
 
   static Future<Map<String, dynamic>?> fetchConfig({String? id}) async {
+    if (!await sync()) return null;
     final l = Store.configs.value;
     if (l.isEmpty) return null;
     if (id != null && id.isNotEmpty) {
@@ -117,17 +152,92 @@ class Api {
     return l.first;
   }
 
+  static const String _cols = 'configs?select=id,name,quota_gb,expires,link,protocol,transport,country,code&enabled=eq.true&order=created_at.asc&limit=500';
+
+  // country/code عمداً در امضا نیست: fillGeo آن را روی لیست محلی پر می‌کند و اگر در امضا بود
+  // هر ۳ ثانیه لیست ریست و دوباره پر می‌شد (چشمک و ناپدید شدن موقت کانفیگ‌ها)
+  static String _sig(List<Map<String, dynamic>> l) => l.map((e) => '${e['id']}|${e['link']}|${e['name']}|${e['quotaGb']}|${e['expires']}').join(',');
+
+  // بعد از افزودن/حذف سرور شخصی: لیست ادمین را بلافاصله و بی‌قید به امضا دوباره زنده از دیتابیس می‌گیرد
   static Future<void> refreshConfigs() async {
-    if (Store.configs.value.isNotEmpty) unawaited(fillGeo());
+    final g = ++_cfgGen;
+    try {
+      final list = await _fetchServerConfigs(timeout: 10);
+      if (g != _cfgGen) return;
+      await Store.setConfigs(list);
+      if (list.isNotEmpty) unawaited(fillGeo());
+    } catch (_) {}
   }
 
-  static Future<void> pollConfigs() async {}
+  // فقط زنده از دیتابیس و با کلید anon/publishable که در بیلدر گذاشته شده؛ هیچ فایل/کش محلی خوانده نمی‌شود
+  static int _cfgGen = 0;
+  static String lastSyncError = '';
+  static String _short(Object e) {
+    final t = '$e'.replaceFirst('HttpException: ', '');
+    return t.length > 120 ? t.substring(0, 120) : t;
+  }
 
-  static Future<List<Map<String, dynamic>>?> fetchCores() async => null;
+  static Future<List<Map<String, dynamic>>> _fetchServerConfigs({int timeout = 15}) async {
+    dynamic r;
+    try {
+      r = await _sb('GET', _cols, timeout: timeout);
+    } catch (e1) {
+      try {
+        r = await _sb('POST', 'rpc/get_public_configs', body: {}, timeout: timeout);
+      } catch (e2) {
+        lastSyncError = _short(e1);
+        rethrow;
+      }
+    }
+    lastSyncError = '';
+    return (r as List).map((e) => _cfg(e as Map)).where((e) => !'${e['id']}'.startsWith('default-')).toList();
+  }
+
+  // بررسی بی‌صدا و سریع؛ حذف/تغییر کانفیگ از اپ ادمین بلافاصله روی همه‌ی کاربران اعمال می‌شود
+  static bool _polling = false;
+  static Future<void> pollConfigs() async {
+    if (_polling) return;
+    _polling = true;
+    final g = ++_cfgGen;
+    try {
+      final list = await _fetchServerConfigs(timeout: 8);
+      if (g != _cfgGen) return;
+      if (_sig(list) == _sig(Store.serverConfigs)) return;
+      await Store.setConfigs(list);
+      if (list.isNotEmpty) unawaited(fillGeo());
+    } catch (_) {
+    } finally {
+      _polling = false;
+    }
+  }
+
+  // وضعیت هسته‌ها (فعال/غیرفعال) که ادمین تعیین کرده (RPC get_public_cores با کلید anon؛ پشتیبان: خواندن مستقیم جدول). null = خوانده نشد.
+  static Future<List<Map<String, dynamic>>?> fetchCores() async {
+    try {
+      final r = await _sb('POST', 'rpc/get_public_cores', body: <String, dynamic>{}, timeout: 8);
+      if (r is List) return [for (final e in r) (e as Map).cast<String, dynamic>()];
+    } catch (_) {}
+    try {
+      final r = await _sb('GET', 'cores?select=*&order=sort_order.asc', timeout: 8);
+      if (r is List) return [for (final e in r) (e as Map).cast<String, dynamic>()];
+    } catch (_) {}
+    return null;
+  }
 
   static Future<bool> sync() async {
-    if (Store.configs.value.isNotEmpty) unawaited(fillGeo());
-    return true;
+    unawaited(event({'type': 'hello'})); // کاربر حتی اگر خواندن کانفیگ‌ها شکست خورد ثبت شود
+    final g = ++_cfgGen;
+    try {
+      final list = await _fetchServerConfigs();
+      if (g != _cfgGen) return true;
+      event({'type': 'hello'});
+      await Store.setConfigs(list);
+      if (list.isNotEmpty) unawaited(fillGeo());
+      return true;
+    } catch (e) {
+      if (lastSyncError.isEmpty) lastSyncError = _short(e);
+      return false;
+    }
   }
 
   static Future<bool> reach({String? proxy}) async {
@@ -145,52 +255,149 @@ class Api {
     return Store.configs.value;
   }
 
-  static Future<void> logError(String area, String code, {String detail = '', String config = ''}) async {}
+  static final List<Map<String, dynamic>> _pendingEvents = [];
+  static bool _flushing = false;
+  static String lastEventError = '';
 
-  static Future<void> event(Map<String, dynamic> d) async {}
+  static int _usageFails = 0;
 
-  static Future<void> reportFirefox(List<Map<String, dynamic>> accounts) async {}
+  /// مصرف لحظه‌ی نشست فعلی (آپلود/دانلود/مدت) + نام و نسخه‌ی اپ؛ هر ۶۰ ثانیه همراه ping
+  static Future<void> _sendUsage(Map<String, dynamic> d) async {
+    await _sb('POST', 'rpc/report_usage', body: {
+      'p_device': Store.deviceId,
+      'p_session': '${d['session'] ?? ''}',
+      'p_up': (d['up'] as num?)?.toInt() ?? 0,
+      'p_down': (d['down'] as num?)?.toInt() ?? 0,
+      'p_seconds': (d['seconds'] as num?)?.toInt() ?? 0,
+      'p_name': Store.shareName ? Store.userName.value : '',
+      'p_version': kAppVersion,
+    }, timeout: 12);
+  }
 
-  static Future<void> forgetFirefox(String accId) async {}
-
-  static Future<String> appSetting(String key) async => '';
-
-  static Future<int> pingLink(String link, {int timeoutSec = 4}) async {
-    try {
-      String host;
-      int port;
-      if (link.startsWith('vmess://')) {
-        final raw = link.substring(8).split('#').first;
-        final m = jsonDecode(utf8.decode(base64.decode(base64.normalize(raw)))) as Map;
-        host = '${m['add']}';
-        port = int.parse('${m['port']}');
-      } else {
-        final m = RegExp(r'@(\[[^\]]+\]|[^:/?#@]+):(\d+)').firstMatch(link);
-        if (m == null) return -1;
-        host = m.group(1)!.replaceAll(RegExp(r'[\[\]]'), '');
-        port = int.parse(m.group(2)!);
+  static Future<void> _sendEvent(Map<String, dynamic> d) async {
+    // دیتابیس قدیمی (بدون report_usage) هم کار می‌کند: اگر تابع جدید نبود، ping قدیمی فرستاده می‌شود
+    if ('${d['type']}' == 'ping' && (_usageFails < 3 || DateTime.now().minute % 10 == 0)) {
+      try {
+        await _sendUsage(d);
+        _usageFails = 0;
+        return;
+      } catch (_) {
+        _usageFails++;
       }
-      final sw = Stopwatch()..start();
-      final s = await Socket.connect(host, port, timeout: Duration(seconds: timeoutSec));
-      sw.stop();
-      s.destroy();
-      return sw.elapsedMilliseconds;
+    }
+    await _sb('POST', 'rpc/report_event', body: {
+      'p_device': Store.deviceId,
+      'p_platform': Platform.operatingSystem,
+      'p_type': '${d['type'] ?? 'hello'}',
+      'p_session': '${d['session'] ?? ''}',
+      'p_protocol': '${d['protocol'] ?? ''}',
+      'p_transport': '${d['transport'] ?? ''}',
+      'p_country': '${d['country'] ?? ''}',
+      'p_config': '${d['configId'] ?? ''}',
+      'p_up': (d['up'] as num?)?.toInt() ?? 0,
+      'p_down': (d['down'] as num?)?.toInt() ?? 0,
+      'p_seconds': (d['seconds'] as num?)?.toInt() ?? 0,
+    }, timeout: 12);
+  }
+
+  static Future<void> _flushPending() async {
+    if (_flushing || _pendingEvents.isEmpty) return;
+    _flushing = true;
+    try {
+      while (_pendingEvents.isNotEmpty) {
+        await _sendEvent(_pendingEvents.first);
+        _pendingEvents.removeAt(0);
+      }
     } catch (_) {
-      return -1;
+    } finally {
+      _flushing = false;
+    }
+  }
+
+  /// ثبت بی‌صدای خطا برای لاگ پنل ادمین (به کاربر هیچ چیزی نشان داده نمی‌شود).
+  static Future<void> logError(String area, String code, {String detail = '', String config = '', String reason = ''}) async {
+    if (SimEnv.active) return;
+    var d = detail.trim();
+    if (d.length > 5800) d = d.substring(d.length - 5800);
+    final plat = '${Platform.operatingSystem} $kAppVersion';
+    final base = <String, dynamic>{
+      'p_device': Store.deviceId,
+      'p_platform': plat.length > 20 ? plat.substring(0, 20) : plat,
+      'p_area': area,
+      'p_code': code,
+      'p_detail': d,
+      'p_config': config.length > 290 ? config.substring(0, 290) : config,
+    };
+    for (var i = 0; i < 2; i++) {
+      try {
+        // نسخه‌ی جدید SQL ستون reason دارد؛ اگر هنوز اجرا نشده باشد، بدون آن دوباره تلاش می‌شود
+        await _sb('POST', 'rpc/report_error', body: i == 0 ? {...base, 'p_reason': reason} : base, timeout: 10);
+        return;
+      } catch (_) {
+        await Future.delayed(const Duration(seconds: 2));
+      }
+    }
+  }
+
+  static Future<void> event(Map<String, dynamic> d) async {
+    if (SimEnv.active) return;
+    final t = '${d['type'] ?? 'hello'}';
+    for (var i = 0; i < 2; i++) {
+      try {
+        await _sendEvent(d);
+        lastEventError = '';
+        unawaited(_flushPending());
+        return;
+      } catch (e) {
+        lastEventError = '$e';
+        if (i == 0) await Future.delayed(const Duration(seconds: 2));
+      }
+    }
+    if (t == 'connect' || t == 'disconnect') {
+      if (_pendingEvents.length >= 40) _pendingEvents.removeAt(0);
+      _pendingEvents.add(Map<String, dynamic>.from(d));
+    }
+  }
+
+  // گزارش آمار اکانت‌های Firefox برای پنل ادمین (ایمیل ماسک‌شده؛ بی‌صدا و بدون خطا)
+  static Future<void> reportFirefox(List<Map<String, dynamic>> accounts) async {
+    try {
+      await _sb('POST', 'rpc/report_firefox', body: {'p_device': Store.deviceId, 'p_accounts': accounts}, timeout: 10);
+    } catch (_) {}
+  }
+
+  static Future<bool> saveBackup(String id, String blob) async {
+    try {
+      final r = await _sb('POST', 'rpc/save_user_backup', body: {'p_id': id, 'p_blob': blob, 'p_device': Store.deviceId}, timeout: 25);
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> loadBackup(String id) async {
+    final r = await _sb('POST', 'rpc/load_user_backup', body: {'p_id': id}, timeout: 25);
+    return r is String ? r : null;
+  }
+
+  static Future<void> forgetFirefox(String accId) async {
+    try {
+      await _sb('POST', 'rpc/forget_firefox', body: {'p_device': Store.deviceId, 'p_acc': accId}, timeout: 10);
+    } catch (_) {}
+  }
+
+  // تنظیمات عمومی برنامه که از پنل ادمین ذخیره می‌شود (مثلاً github_token برای خواندن ریلیزها)
+  static Future<String> appSetting(String key) async {
+    try {
+      final r = await _sb('POST', 'rpc/get_app_setting', body: {'p_key': key}, timeout: 8);
+      return r == null ? '' : '$r'.trim();
+    } catch (_) {
+      return '';
     }
   }
 
   // پینگ معتبر: بین ۱ تا ۱۲۰۰۰ میلی‌ثانیه (Timeout هسته‌ی V2rayNG ۱۲ ثانیه است). صفر یا منفی یعنی Timeout.
   static bool validPing(int ms) => ms >= 1 && ms <= 12000;
-
-  // پینگ واقعی (دو اتصال TCP پشت سر هم به پورت سرور)؛ اگر هرکدام شکست بخورد یا عدد نامعتبر باشد -1
-  static Future<int> realPing(String link, {int timeoutSec = 3}) async {
-    final a = await pingLink(link, timeoutSec: timeoutSec);
-    if (!validPing(a)) return -1;
-    final b = await pingLink(link, timeoutSec: timeoutSec);
-    if (!validPing(b)) return -1;
-    return min(a, b);
-  }
 
   // پینگ واقعی (Relay): یک درخواست HTTP کامل از داخل پراکسی/هسته‌ی کانفیگ؛ نه TCP ساده.
   // زمان کل درخواست تا رسیدن پاسخ generate_204 به میلی‌ثانیه، یا -1 اگر شکست خورد.
@@ -228,6 +435,85 @@ class Api {
       } catch (_) {}
     }
     return -1;
+  }
+
+  /// «host:port» لینک برای لاگ (بدون وابستگی به نوع لینک)
+  static String hostPortOf(String link) {
+    try {
+      if (link.startsWith('vmess://')) {
+        final raw = link.substring(8).split('#').first;
+        final m = jsonDecode(utf8.decode(base64.decode(base64.normalize(raw)))) as Map;
+        return '${m['add']}:${m['port']}';
+      }
+      final m = RegExp(r'@(\[[^\]]+\]|[^:/?#@]+):(\d+)').firstMatch(link);
+      if (m != null) return '${m.group(1)}:${m.group(2)}';
+      final u = Uri.parse(link.split('#').first);
+      if (u.host.isNotEmpty) return '${u.host}:${u.port}';
+    } catch (_) {}
+    return '';
+  }
+
+  static String _errShort(Object e) {
+    if (e is TimeoutException) return 'timeout';
+    if (e is SocketException) return 'socket: ${e.message}';
+    if (e is HandshakeException) return 'TLS handshake failed';
+    final t = '$e'.replaceAll('\n', ' ');
+    return t.length > 70 ? t.substring(0, 70) : t;
+  }
+
+  /// دانلود حداکثر [maxBytes] بایت از [url] و برگرداندن تعداد بایت دریافتی (بدون JSON/۲۰۴ فرض کردن).
+  static Future<int> _fetchBytes(String url, {String? proxy, int timeout = 8, int maxBytes = 4096}) async {
+    final c = HttpClient();
+    c.connectionTimeout = Duration(seconds: min(timeout, 8));
+    if (proxy != null) c.findProxy = (_) => 'PROXY $proxy';
+    try {
+      final r = await c.getUrl(Uri.parse(url)).timeout(Duration(seconds: timeout));
+      final res = await r.close().timeout(Duration(seconds: timeout));
+      if (res.statusCode >= 400) throw HttpException('HTTP ${res.statusCode}');
+      var n = 0;
+      await for (final chunk in res.timeout(Duration(seconds: timeout))) {
+        n += chunk.length;
+        if (n >= maxBytes) break;
+      }
+      return n;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  /// تست «واقعی بودن» تونل: ۱) یک درخواست HTTPS کوچک (DNS + TLS از داخل تونل) ۲) دانلود چند ده KB.
+  /// فقط «تونل بالا آمد» کافی نیست؛ اگر درخواست کوچک رد شود ولی دانلود نه (MTU/قطع داده)، پروفایل بعدی امتحان می‌شود.
+  static Future<({bool ok, int ms, String code, String detail})> tunnelCheck({String? proxy}) async {
+    final notes = <String>[];
+    var ms = -1;
+    for (final u in ['https://www.gstatic.com/generate_204', 'https://cp.cloudflare.com/generate_204']) {
+      final sw = Stopwatch()..start();
+      try {
+        await _fetchBytes(u, proxy: proxy, timeout: 5, maxBytes: 1024);
+        ms = max(1, sw.elapsedMilliseconds);
+        notes.add('HTTPS ${Uri.parse(u).host}: OK ${ms}ms');
+        break;
+      } catch (e) {
+        notes.add('HTTPS ${Uri.parse(u).host}: ${_errShort(e)}');
+      }
+    }
+    if (ms < 1) {
+      return (ok: false, ms: -1, code: 'no_internet', detail: 'اینترنت واقعی از تونل عبور نکرد (${notes.join(' | ')})');
+    }
+    for (final u in ['https://speed.cloudflare.com/__down?bytes=80000', 'https://www.google.com/']) {
+      final isSpeed = u.contains('speed.');
+      try {
+        final n = await _fetchBytes(u, proxy: proxy, timeout: 8, maxBytes: 80000);
+        if (n >= (isSpeed ? 40000 : 3000)) {
+          notes.add('دانلود ${Uri.parse(u).host}: ${n}B OK');
+          return (ok: true, ms: ms, code: '', detail: notes.join(' | '));
+        }
+        notes.add('دانلود ${Uri.parse(u).host}: فقط ${n}B');
+      } catch (e) {
+        notes.add('دانلود ${Uri.parse(u).host}: ${_errShort(e)}');
+      }
+    }
+    return (ok: false, ms: ms, code: 'no_data', detail: 'درخواست کوچک جواب داد ولی دانلود/آپلود واقعی عبور نکرد (${notes.join(' | ')})');
   }
 
   static String hostOf(String link) {

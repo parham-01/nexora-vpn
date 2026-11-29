@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'sim_env.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -110,8 +111,10 @@ class Updater {
   // ------------------------------------------------------------ توکن GitHub
   static String get token => Store.getStr('gh_token').trim();
 
-
+  /// توکنی که از اپ ادمین ذخیره شده را بی‌صدا می‌گیرد (برای ریپوی خصوصی و جلوگیری از Rate Limit).
   static Future<void> syncToken() async {
+    final t = await Api.appSetting('github_token');
+    if (t.isNotEmpty && t != token) await Store.setStr('gh_token', t);
   }
 
   // ------------------------------------------------------------ نسخه‌ی نصب‌شده
@@ -231,6 +234,7 @@ class Updater {
 
   /// بررسی بی‌صدا هنگام باز شدن برنامه: اگر نسخه‌ی جدیدتری برای همین سیستم هست، برگردانده می‌شود.
   static Future<ReleaseInfo?> checkQuiet() async {
+    if (SimEnv.active) return null;
     try {
       if (!supported) return null;
       await syncToken();

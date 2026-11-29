@@ -4,15 +4,15 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'core/core_api.dart';
 import 'core/models.dart' show DnsTestHost;
 import 'core/relay_test.dart';
+import 'cloudflare_relay.dart';
 import 'firefox_service.dart';
 import '../cloud_backup.dart';
 
-/// گزینه‌های پیشرفته‌ی Nexora: پروکسی سیستم، رله‌ی کلادفلر، DNS، ECH، بکاپ و...
-/// همه‌ی تنظیمات مستقیم در config هسته ذخیره می‌شود (فیلدهای ناشناخته دست‌نخورده می‌مانند).
 class FirefoxOptionsPage extends StatefulWidget {
   const FirefoxOptionsPage({super.key});
 
@@ -51,6 +51,9 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
   final _workerHostCtl = TextEditingController();
   final _secretCtl = TextEditingController();
   final _upstreamCtl = TextEditingController();
+  final _cfTokenCtl = TextEditingController();
+  bool _cfBusy = false;
+  String _cfStep = '';
 
   bool _relayOn = false;
   bool _sharedRelay = true;
@@ -75,6 +78,7 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
     _workerHostCtl.dispose();
     _secretCtl.dispose();
     _upstreamCtl.dispose();
+    _cfTokenCtl.dispose();
     super.dispose();
   }
 
@@ -191,8 +195,6 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
     }
   }
 
-  // ---------------------------------------------------------------- relay
-
   String _randomSecret() {
     const chars = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     final r = Random.secure();
@@ -235,6 +237,124 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
     await showDialog<void>(
       context: context,
       builder: (_) => _RelayTestDialog(api: api, url: url),
+    );
+  }
+
+  Future<void> _openCloudflare() async {
+    try {
+      await launchUrl(Uri.parse(CloudflareRelay.tokenPageUrl()), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: CloudflareRelay.tokenPageUrl()));
+      _toast('آدرس کپی شد؛ در مرورگر باز کن');
+    }
+  }
+
+  Future<void> _autoRelay() async {
+    if (_cfBusy) return;
+    String code;
+    try {
+      code = await rootBundle.loadString('assets/relay/nexora-relay-worker.js');
+    } catch (_) {
+      _toast('فایل کد Worker پیدا نشد');
+      return;
+    }
+    setState(() {
+      _cfBusy = true;
+      _cfStep = 'شروع...';
+    });
+    final r = await CloudflareRelay.deploy(
+      token: _cfTokenCtl.text,
+      workerCode: code,
+      onStep: (s) {
+        if (mounted) setState(() => _cfStep = s);
+      },
+    );
+    if (!mounted) return;
+    setState(() => _cfBusy = false);
+    if (!r.ok) {
+      _toast(r.message);
+      return;
+    }
+    setState(() {
+      _workerHostCtl.text = r.host;
+      _secretCtl.text = r.secret;
+      _relayCtl.text = r.url;
+      _relayOn = true;
+      _cfTokenCtl.clear();
+    });
+    await _save(done: r.message);
+  }
+
+  Widget _autoRelayCard() {
+    final c = Theme.of(context).colorScheme.primary;
+    const steps = [
+      'دکمه‌ی «باز کردن سایت کلادفلر» را بزن و وارد حسابت شو (ثبت‌نام رایگان است).',
+      'صفحه‌ی ساخت توکن با دسترسی‌های لازم (Workers Scripts: Edit و Account Settings: Read) پر شده؛ گزینه‌ها تیک خورده‌اند. Continue to summary ← Create Token را بزن.',
+      'توکن را کپی کن و اینجا بچسبان.',
+      'دکمه‌ی «ساخت خودکار رله» را بزن؛ بقیه‌ی کارها (ساخت Worker، رمز، آدرس، فعال‌سازی و تست) خودکار انجام می‌شود.',
+    ];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.withOpacity(0.7), width: 1.4),
+        color: c.withOpacity(0.10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(Icons.bolt_rounded, color: c, size: 22),
+          const SizedBox(width: 8),
+          const Text('ساخت خودکار رله (پیشنهادی)', style: TextStyle(fontWeight: FontWeight.w800)),
+        ]),
+        const SizedBox(height: 8),
+        for (var i = 0; i < steps.length; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text('${i + 1}) ${steps[i]}', style: const TextStyle(height: 1.6, fontSize: 13)),
+          ),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+          onPressed: _cfBusy ? null : _openCloudflare,
+          icon: const Icon(Icons.open_in_new_rounded),
+          label: const Text('باز کردن سایت کلادفلر'),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _cfTokenCtl,
+          enabled: !_cfBusy,
+          textDirection: TextDirection.ltr,
+          autocorrect: false,
+          enableSuggestions: false,
+          obscureText: true,
+          decoration: InputDecoration(
+            labelText: 'API Token کلادفلر',
+            suffixIcon: IconButton(
+              tooltip: 'جای‌گذاری',
+              icon: const Icon(Icons.content_paste_rounded),
+              onPressed: _cfBusy
+                  ? null
+                  : () async {
+                      final d = await Clipboard.getData('text/plain');
+                      if (d?.text != null) setState(() => _cfTokenCtl.text = d!.text!.trim());
+                    },
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        FilledButton.icon(
+          onPressed: _cfBusy ? null : _autoRelay,
+          icon: _cfBusy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.cloud_upload_rounded),
+          label: Text(_cfBusy ? _cfStep : 'ساخت خودکار رله'),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'توکن فقط همین یک بار برای ساخت رله استفاده می‌شود و ذخیره نمی‌شود. بعد از ساخت می‌توانی آن را در کلادفلر (My Profile ← API Tokens) حذف کنی.',
+          style: TextStyle(fontSize: 12, height: 1.6),
+        ),
+      ]),
     );
   }
 
@@ -307,8 +427,6 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
     );
   }
 
-  // ------------------------------------------------------------------ dns
-
   Future<void> _testDns() async {
     final api = _api;
     if (api == null) return;
@@ -351,8 +469,6 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
       _toast(_clean(e));
     }
   }
-
-  // --------------------------------------------------------------- backup
 
   Future<void> _exportBackup() async {
     final api = _api;
@@ -410,8 +526,6 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
       _toast(_clean(e));
     }
   }
-
-  // ------------------------------------------------------------------- ui
 
   Widget _title(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
@@ -486,6 +600,7 @@ class _FirefoxOptionsPageState extends State<FirefoxOptionsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        _autoRelayCard(),
                         _relayInfoCard(),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,

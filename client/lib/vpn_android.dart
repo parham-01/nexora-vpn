@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_v2ray/flutter_v2ray.dart';
+import 'app_tunnel.dart';
 import 'store.dart';
 import 'xray_config.dart';
 
@@ -25,7 +26,8 @@ class AndroidVpn {
 
   // profile 0: قوی‌ترین — outbound برنامه + فرگمنت (tlshello) + DoH رمزنگاری‌شده
   // profile 1: متوسط — outbound برنامه + DNS ساده از داخل تونل (AsIs)
-  // profile 2: ساده — «خام»: همان کانفیگی که پلاگین v2ray از خود لینک می‌سازد (مثل v2rayNG/V2Box)
+  // profile 2: سازگار — کانفیگ پلاگین v2ray از لینک (مثل v2rayNG/V2Box) + DNS/مسیریابی ایمن؛ همان کانفیگی که «پینگ واقعی» با آن گرفته می‌شود
+  // profile 3: خام/مستقیم — کانفیگ پلاگین بدون هیچ تغییری
   /// آیا پلاگین می‌تواند این لینک را خودش بخواند؟ (برای پروفایل خام)
   bool nativeParsable(String link) {
     try {
@@ -39,6 +41,10 @@ class AndroidVpn {
   }
 
   String _config(String link, Map<String, dynamic> outbound, List<String> dns, {int profile = 0}) {
+    // profile 3: «خام/مستقیم» — دقیقاً همان کانفیگی که پلاگین از لینک می‌سازد، بدون هیچ دستکاری (DNS، فرگمنت، مسیریابی)
+    if (profile == 3 && nativeParsable(link) && !(Store.upstreamProxyEnabled && Store.upstreamProxy.trim().isNotEmpty)) {
+      return FlutterV2ray.parseFromURL(link).getFullConfiguration();
+    }
     if (profile == 2 && nativeParsable(link) && !(Store.upstreamProxyEnabled && Store.upstreamProxy.trim().isNotEmpty)) {
       final u = FlutterV2ray.parseFromURL(link);
       final nb = jsonDecode(u.getFullConfiguration()) as Map<String, dynamic>;
@@ -89,10 +95,13 @@ class AndroidVpn {
     final v2 = _v2;
     if (v2 == null) return false;
     if (!await v2.requestPermission()) return false;
+    // «تونل‌سازی جداگانه»: برنامه‌هایی که نباید از VPN رد شوند
+    final blocked = await AppTunnel.androidBlocked();
     v2.startV2Ray(
       remark: remark,
       config: _config(link, outbound, dns, profile: profile),
       proxyOnly: false,
+      blockedApps: blocked,
       bypassSubnets: <String>[],
       notificationDisconnectButtonName: 'قطع اتصال',
     );
@@ -112,19 +121,55 @@ class AndroidVpn {
     }
   }
 
-  /// پوشه‌ی کتابخانه‌های بومی (nativeLibraryDir) از روی /proc/self/maps؛ باینری sing-box اینجا با نام libsingbox.so است.
-  static String? get nativeLibDir {
+  /// آخرین گزارش تشخیص مسیر هسته (برای پیام خطا)
+  static String libDiag = '';
+
+  static List<String> _libDirCandidates() {
+    final out = <String>[];
+    void add(String d) {
+      if (d.isNotEmpty && !out.contains(d)) out.add(d);
+    }
+
+    final apks = <String>[];
     try {
       for (final line in File('/proc/self/maps').readAsLinesSync()) {
         final i = line.indexOf('/');
         if (i < 0) continue;
-        final path = line.substring(i).trim();
-        if (path.endsWith('/libflutter.so') || path.endsWith('/libapp.so')) {
-          return path.substring(0, path.lastIndexOf('/'));
+        var path = line.substring(i).trim();
+        if (path.endsWith(' (deleted)')) path = path.substring(0, path.length - 10);
+        final bang = path.indexOf('!/');
+        if (bang > 0) path = path.substring(0, bang);
+        if (path.endsWith('.apk')) {
+          if (!apks.contains(path)) apks.add(path);
+        } else if (path.endsWith('.so') && path.contains('/lib/') && !path.startsWith('/system') && !path.startsWith('/apex') && !path.startsWith('/vendor') && !path.startsWith('/data/dalvik-cache')) {
+          add(path.substring(0, path.lastIndexOf('/')));
         }
       }
     } catch (_) {}
-    return null;
+    // کنار base.apk همیشه پوشه‌ی lib/<abi> است (lib/arm64، lib/arm، lib/x86_64، lib/x86)
+    for (final apk in apks) {
+      final base = apk.substring(0, apk.lastIndexOf('/'));
+      for (final abi in const ['arm64', 'arm', 'x86_64', 'x86', 'arm64-v8a', 'armeabi-v7a']) {
+        add('$base/lib/$abi');
+      }
+    }
+    return out;
+  }
+
+  /// پوشه‌ی کتابخانه‌های بومی (nativeLibraryDir)؛ باینری sing-box اینجا با نام libsingbox.so است.
+  /// اولویت با پوشه‌ای است که واقعاً libsingbox.so در آن هست.
+  static String? get nativeLibDir {
+    final c = _libDirCandidates();
+    for (final d in c) {
+      try {
+        if (File('$d/libsingbox.so').existsSync()) {
+          libDiag = 'ok: $d';
+          return d;
+        }
+      } catch (_) {}
+    }
+    libDiag = c.isEmpty ? 'هیچ مسیری از /proc/self/maps پیدا نشد' : 'بررسی‌شده: ${c.take(4).join(' ، ')}';
+    return c.isEmpty ? null : c.first;
   }
 
   /// مسیر قابل‌اجرای sing-box داخل APK (null = در این APK نیست)
@@ -165,11 +210,12 @@ class AndroidVpn {
     if (v2 == null) return false;
     if (!await v2.requestPermission()) return false;
     final me = packageName;
+    final blocked = <String>{...await AppTunnel.androidBlocked(), if (me.isNotEmpty) me}.toList();
     v2.startV2Ray(
       remark: remark,
       config: chainConfig(socksPort, dns),
       proxyOnly: false,
-      blockedApps: me.isEmpty ? <String>[] : <String>[me],
+      blockedApps: blocked,
       bypassSubnets: <String>[],
       notificationDisconnectButtonName: 'قطع اتصال',
     );

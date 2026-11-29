@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math';
 import 'dart:ui' show ImageFilter;
@@ -458,9 +459,33 @@ class _SlideSwitchState extends State<SlideSwitch> {
   static const Color cyan = Color(0xFF52D6FF);
   final ValueNotifier<double> _drag = ValueNotifier(0);
   bool _dragging = false;
+  // بعد از کشیدن/لمس، تا شروع واقعی اتصال دکمه همان‌جا (سمت اتصال) می‌ماند و برنمی‌گردد
+  bool _pending = false;
+  Timer? _pendingTimer;
+
+  void _wantConnect() {
+    _pendingTimer?.cancel();
+    setState(() => _pending = true);
+    _pendingTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted && _pending && !widget.busy && !widget.on) setState(() => _pending = false);
+    });
+    widget.onChanged(true);
+  }
+
+  @override
+  void didUpdateWidget(covariant SlideSwitch old) {
+    super.didUpdateWidget(old);
+    // اتصال شروع شد و دوباره تمام شد (ناموفق/لغو) → دکمه برگردد
+    if (_pending && old.busy && !widget.busy && !widget.on) {
+      _pendingTimer?.cancel();
+      _pending = false;
+    }
+    if (widget.on) _pending = false;
+  }
 
   @override
   void dispose() {
+    _pendingTimer?.cancel();
     _drag.dispose();
     super.dispose();
   }
@@ -474,7 +499,8 @@ class _SlideSwitchState extends State<SlideSwitch> {
   @override
   Widget build(BuildContext context) {
     final on = widget.on;
-    final target = on ? 0.0 : maxX;
+    final working = widget.busy || _pending;
+    final target = (on || working) ? 0.0 : maxX;
     final glow = on ? green : neon;
     final edge = on ? green : cyan;
     return RepaintBoundary(
@@ -483,16 +509,25 @@ class _SlideSwitchState extends State<SlideSwitch> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: widget.busy ? null : () => widget.onChanged(!on),
+            onTap: working ? null : () => on ? widget.onChanged(false) : _wantConnect(),
             onHorizontalDragStart: (_) {
+              if (working) return;
               _dragging = true;
               _drag.value = target;
             },
-            onHorizontalDragUpdate: (d) => _drag.value = (_drag.value + d.delta.dx).clamp(0.0, maxX),
+            onHorizontalDragUpdate: (d) {
+              if (_dragging) _drag.value = (_drag.value + d.delta.dx).clamp(0.0, maxX);
+            },
             onHorizontalDragEnd: (_) {
+              if (!_dragging) return;
               final wantOn = _drag.value < maxX / 2;
+              if (wantOn && !on && !working) {
+                // دکمه همان‌جا (سمت اتصال) می‌ماند و می‌چرخد
+                _wantConnect();
+              } else if (!wantOn && on && !working) {
+                widget.onChanged(false);
+              }
               setState(() => _dragging = false);
-              if (!widget.busy && wantOn != on) widget.onChanged(wantOn);
             },
             onHorizontalDragCancel: () => setState(() => _dragging = false),
             child: AnimatedContainer(
@@ -530,7 +565,7 @@ class _SlideSwitchState extends State<SlideSwitch> {
                     alignment: on ? Alignment.centerRight : Alignment.centerLeft,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: widget.busy
+                      child: working
                           ? const SizedBox.shrink()
                           : (on
                               ? const Text('ON', style: TextStyle(color: Colors.white, fontSize: 22, letterSpacing: 1.5, fontWeight: FontWeight.w700))
@@ -552,7 +587,7 @@ class _SlideSwitchState extends State<SlideSwitch> {
                       border: Border.all(color: Colors.white.withOpacity(0.85), width: 2.5),
                       boxShadow: [BoxShadow(color: glow.withOpacity(0.85), blurRadius: 24, spreadRadius: 2)],
                     ),
-                    child: widget.busy
+                    child: working
                         ? const RepaintBoundary(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white)))
                         : _shield(on),
                   ),
@@ -570,7 +605,7 @@ class _SlideSwitchState extends State<SlideSwitch> {
             ),
           ),
           const SizedBox(height: 12),
-          Text(widget.busy ? 'Connecting...' : (on ? 'Connected' : 'Tap to Connect'),
+          Text(working ? 'Connecting...' : (on ? 'Connected' : 'Tap to Connect'),
               style: TextStyle(color: on ? green : const Color(0xFF9FB0DA), fontSize: 16, letterSpacing: 0.4)),
         ]),
       ),
@@ -630,6 +665,7 @@ class DesktopSidebar extends StatelessWidget {
         NexoraWordmark(fontSize: 20, textColor: p.text),
         const SizedBox(height: 28),
         item(0, Icons.home_rounded, 'اتصال'),
+        item(1, Icons.tune_rounded, 'تنظیمات'),
         item(2, Icons.info_outline_rounded, 'اطلاعات'),
         item(3, Icons.public_rounded, 'فایرفاکس'),
         const Spacer(),
@@ -645,6 +681,8 @@ class DesktopSidebar extends StatelessWidget {
             ]);
           },
         ),
+        const SizedBox(height: 8),
+        Text('NEXORA v$kAppVersion', textDirection: TextDirection.ltr, style: TextStyle(color: p.sub.withOpacity(0.7), fontSize: 11)),
       ]),
     );
   }

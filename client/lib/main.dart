@@ -2,11 +2,14 @@ import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'splash.dart';
+import 'cloud_backup.dart';
 import 'store.dart';
+import 'sim_env.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Store.init();
+  CloudBackup.hook();
   runApp(const App());
 }
 
@@ -51,6 +54,7 @@ class App extends StatelessWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
+        builder: SimEnv.appBuilder,
         home: const SplashGate(),
       ),
     );
