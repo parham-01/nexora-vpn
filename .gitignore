@@ -6,9 +6,6 @@ pubspec.lock
 *.iml
 .idea/
 .vscode/
-keystore/
-*.jks
-*.keystore
 key.properties
 .env
 *.env
