@@ -231,7 +231,7 @@ jobs:
             echo "KS_ALIAS=parham" >> "$GITHUB_ENV"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add keystore/parham-upload.jks keystore/key.txt
+            git add -f keystore/parham-upload.jks keystore/key.txt || true
             git commit -m "add upload keystore" || true
             if git push; then
               echo "New keystore created and saved in the repository (keystore/)"
