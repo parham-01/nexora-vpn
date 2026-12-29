@@ -1,12 +1,14 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2f8cff,100:00c2ff&height=220&section=header&text=NEXORA%20VPN&fontSize=58&fontColor=ffffff&fontAlignY=38&desc=VPN%20for%20Firefox&descSize=22&descAlignY=60" width="100%" alt="NEXORA VPN">
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2f8cff,100:00c2ff&height=220&section=header&text=NEXORA%20VPN&fontSize=58&fontColor=ffffff&fontAlignY=38&desc=Fast%20%E2%80%A2%20Private%20%E2%80%A2%20Multi-Platform&descSize=22&descAlignY=60" width="100%" alt="NEXORA VPN">
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&duration=3500&pause=900&color=2F8CFF&center=true&vCenter=true&width=640&lines=VPN%20for%20Firefox;Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux;Fast%20%E2%80%A2%20Private%20%E2%80%A2%20Simple" alt="typing">
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&duration=3500&pause=900&color=2F8CFF&center=true&vCenter=true&width=640&lines=One%20Tap.%20Total%20Freedom.;Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux;Fast%20%E2%80%A2%20Private%20%E2%80%A2%20Simple;Download%20v1.0.4%20Now" alt="typing">
+
+<img src="client/assets/logo.png" alt="NEXORA VPN Logo" width="170">
 
 # 🛡️ 𝗡𝗘𝗫𝗢𝗥𝗔 𝗩𝗣𝗡
 
-### 🦊 𝗩𝗣𝗡 𝗳𝗼𝗿 𝗙𝗶𝗿𝗲𝗳𝗼𝘅
+### ⚡ 𝗙𝗮𝘀𝘁 &nbsp;•&nbsp; 🔒 𝗣𝗿𝗶𝘃𝗮𝘁𝗲 &nbsp;•&nbsp; 🌍 𝗠𝘂𝗹𝘁𝗶-𝗣𝗹𝗮𝘁𝗳𝗼𝗿𝗺
 
 <a href="https://github.com/parham-01/nexora-vpn/releases/latest"><img src="https://img.shields.io/github/v/release/parham-01/nexora-vpn?style=for-the-badge&logo=github&logoColor=white&color=2f8cff&label=Latest%20Release" alt="Latest Release"></a>
 <a href="https://github.com/parham-01/nexora-vpn/releases"><img src="https://img.shields.io/github/downloads/parham-01/nexora-vpn/total?style=for-the-badge&logo=github&logoColor=white&color=00c2ff&label=Downloads" alt="Downloads"></a>
@@ -21,7 +23,11 @@
 
 <br><br>
 
-<img src="https://skillicons.dev/icons?i=android,windows,apple,linux&perline=4" alt="Android, Windows, macOS, Linux" height="56">
+<img src="https://skillicons.dev/icons?i=android,windows,apple,linux&perline=4" alt="Android, Windows, macOS, Linux" height="64">
+
+<br><br>
+
+<img src="https://github-readme-stats.vercel.app/api/pin/?username=parham-01&repo=nexora-vpn&theme=tokyonight&hide_border=true" alt="NEXORA VPN GitHub Stats">
 
 </div>
 
@@ -31,12 +37,15 @@
 
 ## ✨ این برنامه چیست؟
 
-**NEXORA VPN** یک VPN برای **فایرفاکس** است. با یک لمس وصل می‌شوید و اینترنت‌تان امن، خصوصی و سریع می‌شود؛ بدون تنظیمات پیچیده و بدون دردسر.
+**NEXORA VPN** یک VPN سریع، خصوصی و چندپلتفرمی است. با یک لمس وصل می‌شوید و اینترنت‌تان امن، خصوصی و سریع می‌شود؛ بدون تنظیمات پیچیده و بدون دردسر.
+
+> [!WARNING]
+> 🦊 **درباره‌ی Firefox:** بخش Firefox در نسخه‌های **قبل از 1.0.4** وجود دارد و در نسخه‌های بعدی **حذف می‌شود**.
 
 ## 🚀 چه کارهایی می‌کند؟
 
 - 🔒 اتصال امن و خصوصی با یک دکمه
-- 🦊 ساخته‌شده برای فایرفاکس و هماهنگ با آن
+- 🦊 بخش Firefox در نسخه‌های قبل از 1.0.4 — در نسخه‌های بعدی حذف می‌شود
 - 🌐 تونل کامل روی اندروید و ویندوز
 - 🧭 پروکسی سیستم یا «فقط پروکسی» روی لینوکس و مک
 - ☁️ رله‌ی کلادفلر برای اتصال پایدارتر
@@ -46,7 +55,13 @@
 - 🎨 رابط ساده، شیک و سبک
 - 📱🖥️ یک برنامه برای همه‌ی دستگاه‌ها
 
-> داخل برنامه، بخش **گزینه‌ها** (آیکون تنظیمات صفحه‌ی Firefox) همه‌ی این امکانات را در اختیارتان می‌گذارد.
+> داخل برنامه، بخش **گزینه‌ها** همه‌ی این امکانات را در اختیارتان می‌گذارد.
+
+## 🌟 چرا NEXORA؟
+
+| ⚡ سریع | 🔒 خصوصی | 🎨 ساده | 🌍 همه‌جا |
+| :--: | :--: | :--: | :--: |
+| اتصال با یک لمس | DNS و ECH داخلی | رابط سبک و شیک | اندروید، ویندوز، مک و لینوکس |
 
 ## 📱🖥️ پلتفرم‌ها
 
@@ -125,9 +140,9 @@
 | Version | Release date | Platforms | Link |
 | :-- | :-- | :-- | :-- |
 | ⭐ **v1.0.4** — Latest | 2026-12-20 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.4) |
-| v1.0.3 | 2026-11-29 | — | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.3) |
-| v1.0.1 | 2026-11-27 | — | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.1) |
-| v1.0.0 | 2026-11-26 | — | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/1.0.0) |
+| v1.0.3 | 2026-11-29 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.3) |
+| v1.0.1 | 2026-11-27 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.1) |
+| v1.0.0 | 2026-11-26 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/1.0.0) |
 
 <div align="center">
 
