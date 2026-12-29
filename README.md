@@ -23,7 +23,7 @@
 
 <br><br>
 
-<img src="https://skillicons.dev/icons?i=android,windows,apple,linux&perline=4" alt="Android, Windows, macOS, Linux" height="64">
+<img src="https://cdn.simpleicons.org/android/3DDC84" alt="Android" height="56"> <img src="https://skillicons.dev/icons?i=windows,apple,linux&perline=3" alt="Windows, macOS, Linux" height="64">
 
 <br><br>
 
@@ -89,7 +89,7 @@
 <table>
   <tr>
     <td align="center" width="25%">
-      <img src="https://skillicons.dev/icons?i=android" alt="Android" height="64"><br>
+      <img src="https://cdn.simpleicons.org/android/3DDC84" alt="Android" height="64"><br>
       <b>Android</b><br>
       <sub>APK · arm64-v8a · 56.6 MB</sub><br><br>
       <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.4/NEXORA-VPN-Android-arm64-v8a.1.apk"><img src="https://img.shields.io/badge/APK-Download-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"></a>
