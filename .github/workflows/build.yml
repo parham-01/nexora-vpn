@@ -77,7 +77,7 @@ jobs:
                   os.chmod(i.filename, 0o755)
           PY
           fi
-          if [ -d v106-src ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
+          if [ -d v106-src ] && [ "$(printf '%s\n%s\n' "1.0.6" "${{ inputs.app_version || '1.0.6' }}" | sort -V | head -n1)" = "1.0.6" ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
       - name: Download world map data
         shell: bash
         run: |
@@ -110,7 +110,7 @@ jobs:
             export KEY_PASSWORD="$KEYSTORE_PASSWORD"
             export KEY_ALIAS="$(grep '^alias=' keystore/key.txt | cut -d= -f2-)"
           fi
-          BN="${{ github.run_number }}"
+          BN="$(echo "${{ inputs.app_version || '1.0.6' }}" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')"
           bash tools/prepare_simulator.sh
           bash tools/scaffold.sh simulator android
           python3 tools/patch_android.py simulator "شبیه ساز"
@@ -153,7 +153,7 @@ jobs:
           else
             echo "no bundle, using files as pushed"
           fi
-          if [ -d v106-src ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
+          if [ -d v106-src ] && [ "$(printf '%s\n%s\n' "1.0.6" "${{ inputs.app_version || '1.0.6' }}" | sort -V | head -n1)" = "1.0.6" ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
       - name: Download world map data (digital globe)
         shell: bash
         run: |
@@ -231,7 +231,7 @@ jobs:
           export KEYSTORE_PASSWORD="$KS_PASS"
           export KEY_PASSWORD="$KS_PASS"
           export KEY_ALIAS="$KS_ALIAS"
-          BN="${{ github.run_number }}"
+          BN="$(echo "${{ inputs.app_version || '1.0.6' }}" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')"
           DEFS="--dart-define=SB_URL=$SB_URL --dart-define=SB_KEY=$SB_KEY --dart-define=UPDATE_REPO=${{ github.repository }}"
           stopg() { pkill -f 'GradleDaemon|KotlinCompileDaemon' || true; sleep 2; free -h || true; }
           pip install pillow --quiet || pip install --break-system-packages pillow --quiet
@@ -308,6 +308,7 @@ jobs:
           set -uo pipefail
           TAG="v${{ inputs.app_version || '1.0.6' }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --draft || sleep 8
+          rm -f out/NEXORA-Admin-*
           gh release upload "$TAG" out/NEXORA-VPN-Android-*.apk --repo "${{ github.repository }}" --clobber
 
   windows:
@@ -337,7 +338,7 @@ jobs:
           else
             echo "no bundle, using files as pushed"
           fi
-          if [ -d v106-src ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
+          if [ -d v106-src ] && [ "$(printf '%s\n%s\n' "1.0.6" "${{ inputs.app_version || '1.0.6' }}" | sort -V | head -n1)" = "1.0.6" ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -373,7 +374,7 @@ jobs:
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '/flutter_v2ray_client/d' client/pubspec.yaml
           sed -i '/webview_windows\|webview_flutter\|google_mlkit_text_recognition/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build windows --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
+          (cd client && flutter pub get && flutter build windows --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="$(echo "${{ inputs.app_version || '1.0.6' }}" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
           mkdir -p stage/NEXORA-VPN-Windows
           cp -r client/build/windows/x64/runner/Release/. stage/NEXORA-VPN-Windows/
           mkdir -p stage/NEXORA-VPN-Windows/xray
@@ -407,6 +408,7 @@ jobs:
         run: |
           TAG="v${{ inputs.app_version || '1.0.6' }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --draft || sleep 8
+          rm -f out/NEXORA-Admin-*
           gh release upload "$TAG" out/NEXORA-VPN-* --repo "${{ github.repository }}" --clobber
 
   linux:
@@ -436,7 +438,7 @@ jobs:
           else
             echo "no bundle, using files as pushed"
           fi
-          if [ -d v106-src ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
+          if [ -d v106-src ] && [ "$(printf '%s\n%s\n' "1.0.6" "${{ inputs.app_version || '1.0.6' }}" | sort -V | head -n1)" = "1.0.6" ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -469,7 +471,7 @@ jobs:
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '/flutter_v2ray_client/d' client/pubspec.yaml
           sed -i '/webview_windows\|webview_flutter\|google_mlkit_text_recognition/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build linux --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
+          (cd client && flutter pub get && flutter build linux --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="$(echo "${{ inputs.app_version || '1.0.6' }}" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
           B=client/build/linux/x64/release/bundle
           mkdir -p "$B/xray"
           cp -r xray/. "$B/xray/"
@@ -494,6 +496,7 @@ jobs:
         run: |
           TAG="v${{ inputs.app_version || '1.0.6' }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --draft || sleep 8
+          rm -f out/NEXORA-Admin-*
           gh release upload "$TAG" out/NEXORA-VPN-* --repo "${{ github.repository }}" --clobber
 
   linux_arm64:
@@ -523,7 +526,7 @@ jobs:
           else
             echo "no bundle, using files as pushed"
           fi
-          if [ -d v106-src ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
+          if [ -d v106-src ] && [ "$(printf '%s\n%s\n' "1.0.6" "${{ inputs.app_version || '1.0.6' }}" | sort -V | head -n1)" = "1.0.6" ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
       - name: Install Flutter (arm64 Linux has no prebuilt SDK archive; clone stable)
         shell: bash
         run: |
@@ -559,7 +562,7 @@ jobs:
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '/flutter_v2ray_client/d' client/pubspec.yaml
           sed -i '/webview_windows\|webview_flutter\|google_mlkit_text_recognition/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build linux --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
+          (cd client && flutter pub get && flutter build linux --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="$(echo "${{ inputs.app_version || '1.0.6' }}" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
           B=client/build/linux/arm64/release/bundle
           mkdir -p "$B/xray"
           cp -r xray/. "$B/xray/"
@@ -584,6 +587,7 @@ jobs:
         run: |
           TAG="v${{ inputs.app_version || '1.0.6' }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --draft || sleep 8
+          rm -f out/NEXORA-Admin-*
           gh release upload "$TAG" out/NEXORA-VPN-* --repo "${{ github.repository }}" --clobber
 
   macos:
@@ -613,7 +617,7 @@ jobs:
           else
             echo "no bundle, using files as pushed"
           fi
-          if [ -d v106-src ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
+          if [ -d v106-src ] && [ "$(printf '%s\n%s\n' "1.0.6" "${{ inputs.app_version || '1.0.6' }}" | sort -V | head -n1)" = "1.0.6" ]; then cp -R v106-src/. .; chmod +x tools/*.sh; fi
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -657,7 +661,7 @@ jobs:
           cp client/lib/vpn_android_stub.dart client/lib/vpn_android.dart
           sed -i '' '/flutter_v2ray_client/d' client/pubspec.yaml
           sed -i '' -E '/webview_windows|webview_flutter|google_mlkit_text_recognition/d' client/pubspec.yaml
-          (cd client && flutter pub get && flutter build macos --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="${{ github.run_number }}" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
+          (cd client && flutter pub get && flutter build macos --release --build-name="${{ inputs.app_version || '1.0.6' }}" --build-number="$(echo "${{ inputs.app_version || '1.0.6' }}" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')" --dart-define=APP_VERSION="${{ inputs.app_version || '1.0.6' }}" --dart-define=SB_URL="$SB_URL" --dart-define=SB_KEY="$SB_KEY" --dart-define=UPDATE_REPO="${{ github.repository }}")
           APP="$(ls -d client/build/macos/Build/Products/Release/*.app | head -1)"
           mkdir -p "$APP/Contents/MacOS/xray" "$APP/Contents/MacOS/singbox"
           cp -r xray/. "$APP/Contents/MacOS/xray/"
@@ -683,4 +687,5 @@ jobs:
         run: |
           TAG="v${{ inputs.app_version || '1.0.6' }}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create "$TAG" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "NEXORA VPN $TAG" --notes "Automatic build $TAG" --draft || sleep 8
+          rm -f out/NEXORA-Admin-*
           gh release upload "$TAG" out/NEXORA-VPN-* --repo "${{ github.repository }}" --clobber
