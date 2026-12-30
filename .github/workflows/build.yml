@@ -510,11 +510,13 @@ jobs:
           else
             echo "no bundle, using files as pushed"
           fi
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          architecture: arm64
-          cache: true
+      - name: Install Flutter (arm64 Linux has no prebuilt SDK archive; clone stable)
+        shell: bash
+        run: |
+          git clone --depth 1 -b stable https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" --version
+          "$HOME/flutter/bin/flutter" config --enable-linux-desktop
       - name: Download world map data (digital globe)
         shell: bash
         run: |
