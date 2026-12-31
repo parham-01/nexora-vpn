@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'api.dart';
 import 'dns_tunnel.dart';
-import 'firefox/flag_colors.dart';
+import 'flag_colors.dart';
 import 'geo_atlas.dart';
 import 'store.dart';
 import 'vpn_service.dart';
@@ -162,7 +162,7 @@ class _ConnectGlobePageState extends State<ConnectGlobePage> with SingleTickerPr
   String _homeCode = '';
 
   static const List<String> _heads = [
-    'در حال ساخت تونل شخصی…',
+    'آماده‌سازی اتصال…',
     'در حال بررسی مسیر امن…',
     'در حال تست پینگ واقعی (Relay)…',
     'در حال برقراری اتصال امن…',

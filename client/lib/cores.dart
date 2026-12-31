@@ -50,6 +50,7 @@ class Cores {
     CoreDef(id: 'wireguard', name: 'WireGuard', kind: 'wireguard', schemes: ['wireguard', 'wg'], note: 'WireGuard', builtin: true),
     CoreDef(id: 'amneziawg', name: 'AmneziaWG', kind: 'amneziawg', schemes: ['awg', 'amneziawg'], note: 'WireGuard مقاوم در برابر فیلترینگ', builtin: true),
     CoreDef(id: 'hysteria2', name: 'Hysteria2', kind: 'hysteria', schemes: ['hysteria2', 'hy2', 'hysteria', 'hy'], note: 'Hysteria و Hysteria2 روی QUIC', builtin: true),
+    CoreDef(id: 'direct', name: 'Direct', kind: 'xray', schemes: ['direct'], note: 'مستقیم و بدون سرور، با فرگمنت و DoH', builtin: true),
     CoreDef(id: 'tuic', name: 'TUIC', kind: 'tuic', schemes: ['tuic'], note: 'TUIC v5 روی QUIC', builtin: true),
   ];
 
@@ -69,6 +70,7 @@ class Cores {
     for (final c in all) {
       if (c.schemes.contains(sc)) return c;
     }
+    if (sc == 'direct') return builtin.firstWhere((c) => c.id == 'direct');
     if (sc == 'hysteria' || sc == 'hy') {
       for (final c in all) {
         if (c.schemes.contains('hysteria2')) return c;

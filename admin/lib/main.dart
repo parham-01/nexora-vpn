@@ -8,8 +8,14 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'backend.dart';
+import 'github_page.dart';
 import 'config_files.dart';
+import 'proton.dart';
+import 'sync_settings.dart';
+import 'notices_page.dart';
+import 'updates_page.dart';
 
 const Color bg = Color(0xFF050A1A);
 const Color card = Color(0xFF0B1534);
@@ -501,12 +507,16 @@ class _DashboardState extends State<Dashboard> {
   final TextEditingController _usearch = TextEditingController();
   final TextEditingController _csearch = TextEditingController();
   String _uq = '';
+  final TextEditingController _usid = TextEditingController();
+  String _uid = '';
   String _cq = '';
   int _uf = 0;
   int _us = 0; // مرتب‌سازی کاربران: 0 آخرین بازدید، 1 بیشترین مصرف، 2 بیشترین زمان، 3 بیشترین اتصال
   int _usersAt = 0;
   bool _usersBusy = false;
   int _cf = 0;
+  final Set<String> _open = {};
+  final Map<String, int> _pings = {}; // -2 در حال تست، -1 بی‌پاسخ، -3 بدون تست
 
   bool get _dbOk => widget.client.ready && dbState.value == 1;
 
@@ -541,6 +551,7 @@ class _DashboardState extends State<Dashboard> {
     _timer?.cancel();
     _liveTimer?.cancel();
     _usearch.dispose();
+    _usid.dispose();
     _csearch.dispose();
     super.dispose();
   }
@@ -688,7 +699,7 @@ class _DashboardState extends State<Dashboard> {
   Widget _hBtn(Widget child, VoidCallback onTap) => Material(
         color: Colors.white.withOpacity(0.06),
         shape: CircleBorder(side: BorderSide(color: accent.withOpacity(0.35))),
-        child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 42, height: 42, child: Center(child: child))),
+        child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 38, height: 38, child: Center(child: child))),
       );
 
   Widget _header() {
@@ -709,7 +720,7 @@ class _DashboardState extends State<Dashboard> {
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('NEXORA Admin', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, letterSpacing: 0.4)),
+            FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: const Text('NEXORA Admin', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, letterSpacing: 0.4))),
             const SizedBox(height: 2),
             Row(children: [
               Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: ok ? neonGreen : neonRed, boxShadow: [BoxShadow(color: (ok ? neonGreen : neonRed).withOpacity(0.7), blurRadius: 6)])),
@@ -722,7 +733,8 @@ class _DashboardState extends State<Dashboard> {
           _refreshing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh_rounded, size: 22),
           () => _load(manual: true),
         ),
-        const SizedBox(width: 8),
+        GhHeaderButton(client: widget.client, build: (icon, onTap) => Tooltip(message: 'GitHub', child: _hBtn(icon, onTap))),
+        const SizedBox(width: 6),
         // دکمه‌ی تراشه (Chip): مدیریت هسته‌ها (افزودن / فعال‌غیرفعال / حذف). اگر جدول cores هنوز ساخته نشده باشد، خود صفحه راهنمای SQL را نشان می‌دهد.
         Tooltip(
           message: 'هسته‌ها',
@@ -730,15 +742,31 @@ class _DashboardState extends State<Dashboard> {
             Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CoresPage(client: widget.client)));
           }),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
+        // دکمه‌ی آپدیت: لینک/فایل ریلیز را می‌گیرد و نوعش (APK / ویندوز / مک / لینوکس، ۶۴ یا ۳۲ بیت) را خودکار تشخیص می‌دهد
+        Tooltip(
+          message: 'آپدیت برنامه',
+          child: _hBtn(const Icon(Icons.system_update_alt_rounded, size: 21, color: neonAmber), () {
+            Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UpdatesPage(client: widget.client)));
+          }),
+        ),
+        const SizedBox(width: 6),
+        // دکمه‌ی اعلان‌ها: پیام/عکس/فایل/دکمه برای همه‌ی کاربران (داخل زنگ برنامه‌ی کاربر)
+        Tooltip(
+          message: 'اعلان‌ها و پیام به کاربران',
+          child: _hBtn(const Icon(Icons.campaign_rounded, size: 21, color: neonPink), () {
+            Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => NoticesAdminPage(client: widget.client)));
+          }),
+        ),
+        const SizedBox(width: 6),
         _hBtn(const Icon(Icons.cloud_done_rounded, size: 21, color: accent2), () => setState(() => _tab = 3)),
       ]),
     );
   }
 
   Widget _navBar() {
-    const icons = [Icons.insights_rounded, Icons.people_alt_rounded, Icons.dns_rounded, Icons.cloud_done_rounded, Icons.bug_report_rounded];
-    const labels = ['آمار', 'کاربران', 'کانفیگ‌ها', 'دیتابیس', 'لاگ'];
+    const icons = [Icons.insights_rounded, Icons.people_alt_rounded, Icons.dns_rounded, Icons.cloud_done_rounded, Icons.bug_report_rounded, Icons.shield_rounded];
+    const labels = ['آمار', 'کاربران', 'کانفیگ‌ها', 'دیتابیس', 'لاگ', 'Proton'];
     return SafeArea(
       top: false,
       child: Container(
@@ -751,7 +779,7 @@ class _DashboardState extends State<Dashboard> {
           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.55), blurRadius: 26, offset: const Offset(0, 10)), BoxShadow(color: accent.withOpacity(0.10), blurRadius: 30, spreadRadius: -6)],
         ),
         child: Row(children: [
-          for (var i = 0; i < 5; i++)
+          for (var i = 0; i < 6; i++)
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -866,99 +894,6 @@ class _DashboardState extends State<Dashboard> {
   Widget _numTile(String t, num v, IconData ic, Color col) => _tile(t, CountUp(v, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800)), ic, col);
   Widget _txtTile(String t, String v, IconData ic, Color col) => _tile(t, Text(v, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)), ic, col);
 
-  Widget _firefoxStats(dynamic raw) {
-    final ff = raw is Map ? raw.cast<String, dynamic>() : <String, dynamic>{};
-    final total = (ff['total'] as num?)?.toInt() ?? 0;
-    final active = (ff['active'] as num?)?.toInt() ?? 0;
-    final inactive = (ff['inactive'] as num?)?.toInt() ?? (total - active);
-    final accounts = (ff['accounts'] as List?) ?? const [];
-    return GlassCard(
-      glow: neonOrange,
-      margin: const EdgeInsets.only(top: 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const SectionHeader('اکانت‌های Firefox', Icons.local_fire_department_rounded, neonOrange),
-        const SizedBox(height: 14),
-        if (ff['available'] != true)
-          const Text('جدول آمار Firefox هنوز ساخته نشده؛ از تب «دیتابیس» دوباره «کپی SQL» را در Supabase اجرا کن.', style: TextStyle(color: sub, fontSize: 12, height: 1.6))
-        else ...[
-          Row(children: [
-            Expanded(child: _miniNum('کل اکانت‌ها', total, Icons.account_circle_rounded, neonOrange)),
-            const SizedBox(width: 8),
-            Expanded(child: _miniNum('فعال', active, Icons.check_circle_rounded, neonGreen)),
-            const SizedBox(width: 8),
-            Expanded(child: _miniNum('غیرفعال', inactive, Icons.pause_circle_rounded, neonAmber)),
-          ]),
-          const SizedBox(height: 12),
-          if (accounts.isEmpty) const Text('هنوز اکانتی گزارش نشده است.', style: TextStyle(color: sub)),
-          if (accounts.isNotEmpty)
-            GridView(
-              shrinkWrap: true,
-              padding: EdgeInsets.zero,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 8, crossAxisSpacing: 8, mainAxisExtent: 104),
-              children: [for (final a in accounts.take(60)) _firefoxRow(a as Map)],
-            ),
-          if (accounts.length > 60)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text('و ${accounts.length - 60} اکانت دیگر…', style: const TextStyle(color: sub, fontSize: 12))),
-          const Padding(
-            padding: EdgeInsets.only(top: 10),
-            child: Text('حجم‌ها تقریبی‌اند و با هر به‌روزرسانی اپ کاربر تازه می‌شوند؛ ایمیل‌ها ماسک‌شده‌اند.', style: TextStyle(color: sub, fontSize: 11, height: 1.5)),
-          ),
-        ],
-      ]),
-    );
-  }
-
-  Widget _miniNum(String t, int v, IconData ic, Color c) => Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [c.withOpacity(0.18), c.withOpacity(0.05)]),
-          border: Border.all(color: c.withOpacity(0.45)),
-        ),
-        child: Column(children: [
-          Icon(ic, color: c, size: 20),
-          const SizedBox(height: 4),
-          CountUp(v, style: TextStyle(color: c, fontSize: 22, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 2),
-          Text(t, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: sub, fontSize: 11)),
-        ]),
-      );
-
-  Widget _firefoxRow(Map a) {
-    final unlimited = a['unlimited'] == true;
-    final used = (a['used'] as num?) ?? 0;
-    final limit = (a['limit'] as num?) ?? 0;
-    final remaining = (a['remaining'] as num?) ?? 0;
-    final active = a['active'] == true;
-    final frac = (!unlimited && limit > 0) ? (used / limit).clamp(0.0, 1.0).toDouble() : null;
-    final label = '${a['label']}'.isEmpty ? '—' : '${a['label']}';
-    final c = active ? neonGreen : neonAmber;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: const Color(0xFF081029), borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withOpacity(0.35))),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        Row(children: [
-          Container(width: 9, height: 9, decoration: BoxDecoration(shape: BoxShape.circle, color: c, boxShadow: [BoxShadow(color: c.withOpacity(0.7), blurRadius: 6)])),
-          const SizedBox(width: 7),
-          Expanded(child: Text(label, textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
-        ]),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: frac != null
-              ? LinearProgressIndicator(value: frac, minHeight: 7, color: frac > 0.9 ? neonRed : accent2, backgroundColor: const Color(0xFF13234A))
-              : Container(height: 7, decoration: BoxDecoration(gradient: LinearGradient(colors: [c.withOpacity(0.2), c]))),
-        ),
-        Text(
-          unlimited ? 'نامحدود ∞' : (limit > 0 ? '${fmtBytes(remaining)} مانده از ${fmtBytes(limit)}' : 'نامشخص'),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: sub, fontSize: 10.5, height: 1.35),
-        ),
-      ]),
-    );
-  }
-
   Widget _bars(String title, List<dynamic> items, {Color col = accent2, int limit = 6, IconData icon = Icons.bar_chart_rounded}) {
     final list = items.take(limit).toList();
     final maxV = list.isEmpty ? 1 : list.map((e) => e['value'] as num).reduce((a, b) => a > b ? a : b);
@@ -1045,7 +980,6 @@ class _DashboardState extends State<Dashboard> {
         _tile('کل آپلود', Text(fmtBytes(s['up'] as num), textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)), Icons.arrow_upward_rounded, neonGreen),
         _tile('کل دانلود', Text(fmtBytes(s['down'] as num), textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)), Icons.arrow_downward_rounded, accent),
       ]),
-      _firefoxStats(s['firefox']),
       _bars('پروتکل‌ها', s['protocols'] as List, icon: Icons.shield_moon_rounded),
       _bars('ترنسپورت‌ها', s['transports'] as List, col: neonGreen, icon: Icons.swap_calls_rounded),
       _bars('لوکیشن‌ها', s['countries'] as List, col: neonAmber, icon: Icons.public_rounded),
@@ -1198,10 +1132,12 @@ class _DashboardState extends State<Dashboard> {
 
   List<Map> _filteredUsers() {
     final q = _uq.trim().toLowerCase();
+    final qid = _uid.toLowerCase().replaceAll(RegExp(r'[\s\-_:]'), '');
     final out = <Map>[];
     for (final e in _users) {
       final u = e as Map;
       final on = u['online'] == true;
+      if (qid.isNotEmpty && !'${u['id']}'.toLowerCase().replaceAll(RegExp(r'[\s\-_:]'), '').contains(qid)) continue;
       if (_uf == 1 && !on) continue;
       if (_uf == 2 && on) continue;
       if (q.isNotEmpty) {
@@ -1640,6 +1576,27 @@ class _DashboardState extends State<Dashboard> {
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 _searchField(_usearch, 'جستجوی نام، شناسه، پلتفرم، کانفیگ...', (v) => setState(() => _uq = v)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _usid,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (v) => setState(() => _uid = v.trim()),
+                  style: const TextStyle(fontSize: 14),
+                  decoration: inputDeco(null, hint: 'جستجوی شناسه دستگاه (کامل یا بخشی)', icon: Icons.fingerprint_rounded, suffix: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (_usid.text.isNotEmpty)
+                      IconButton(icon: const Icon(Icons.close_rounded, size: 18, color: sub), onPressed: () {
+                        _usid.clear();
+                        setState(() => _uid = '');
+                      }),
+                    IconButton(icon: const Icon(Icons.content_paste_rounded, size: 18, color: sub), onPressed: () async {
+                      final d = await Clipboard.getData('text/plain');
+                      final t = (d?.text ?? '').trim();
+                      if (t.isEmpty) return;
+                      _usid.text = t;
+                      setState(() => _uid = t);
+                    }),
+                  ])),
+                ),
                 const SizedBox(height: 10),
                 _usersSummary(),
                 const SizedBox(height: 10),
@@ -1757,6 +1714,32 @@ class _DashboardState extends State<Dashboard> {
         ),
       );
 
+  Future<void> _ping(Map x) async {
+    final id = '${x['id']}';
+    if (_pings[id] == -2) return;
+    setState(() => _pings[id] = -2);
+    final ms = await realPing('${x['link']}');
+    if (mounted) setState(() => _pings[id] = ms);
+  }
+
+  Future<void> _pingAll(List<Map> list) async {
+    for (var i = 0; i < list.length; i += 6) {
+      await Future.wait(list.skip(i).take(6).map(_ping));
+      if (!mounted) return;
+    }
+  }
+
+  String _pingLabel(Map x) {
+    final ms = _pings['${x['id']}'];
+    if (ms == null) return 'تست پینگ';
+    if (ms == -2) return 'در حال تست...';
+    if (ms == -3) return 'تست مستقیم ندارد';
+    if (ms < 0) return 'بی‌پاسخ';
+    final link = '${x['link']}';
+    final wg = link.startsWith('wireguard://') || link.startsWith('wg://');
+    return '$ms ms ${wg ? '(هندشیک)' : '(TCP)'}';
+  }
+
   Future<void> _toggleConfig(Map x, bool v) async {
     final old = x['enabled'] != false;
     setState(() => x['enabled'] = v);
@@ -1863,7 +1846,9 @@ class _DashboardState extends State<Dashboard> {
               child: LinearProgressIndicator(value: (online / users).clamp(0.0, 1.0).toDouble(), minHeight: 5, color: neonGreen, backgroundColor: Colors.white.withOpacity(0.07)),
             ),
           ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        _act(Icons.speed_rounded, _pingLabel(x), accent2, () => _ping(x)),
+        const SizedBox(height: 8),
         Row(children: [
           Expanded(child: _act(Icons.edit_rounded, 'ویرایش', accent2, () => _editConfig(x))),
           const SizedBox(width: 8),
@@ -1885,20 +1870,50 @@ class _DashboardState extends State<Dashboard> {
     final cols = w >= 760 ? 2 : 1;
     final list = _filteredConfigs();
     final enN = _configs.where((e) => (e as Map)['enabled'] != false).length;
+    final groups = <String, List<Map>>{};
+    for (final e in list) {
+      final x = e as Map;
+      final country = '${x['country'] ?? ''}';
+      groups.putIfAbsent(country.isEmpty ? 'لوکیشن نامشخص' : country, () => []).add(x);
+    }
     final rows = <Widget>[];
-    for (var i = 0; i < list.length; i += cols) {
+    for (final g in groups.entries) {
+      if (g.value.length < 2) {
+        rows.add(Padding(padding: const EdgeInsets.only(bottom: 10), child: _configCard(g.value.first)));
+        continue;
+      }
+      final open = _cq.isNotEmpty || _open.contains(g.key);
+      final code = '${g.value.first['code'] ?? ''}';
       rows.add(Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Reveal(
-          index: (i ~/ cols) % 6,
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: card,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: open ? accent2 : border)),
+          child: ListTile(
+            onTap: () => setState(() => _open.contains(g.key) ? _open.remove(g.key) : _open.add(g.key)),
+            title: Text('${code.length == 2 ? flagOf(code) : '🌐'}  ${g.key}', style: const TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text('${g.value.length} کانفیگ', style: const TextStyle(color: sub, fontSize: 12)),
+            // در چیدمان راست‌به‌چپ، trailing سمت چپ قرار می‌گیرد
+            trailing: AnimatedRotation(turns: open ? -0.25 : 0, duration: const Duration(milliseconds: 200), child: const Icon(Icons.chevron_left_rounded, textDirection: TextDirection.ltr, size: 28)),
+          ),
+        ),
+      ));
+      if (!open) continue;
+      rows.add(Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(onPressed: () => _pingAll(g.value), icon: const Icon(Icons.speed_rounded, size: 18), label: const Text('تست پینگ همه')),
+      ));
+      for (var i = 0; i < g.value.length; i += cols) {
+        rows.add(Padding(
+          padding: const EdgeInsets.only(bottom: 10),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (var j = 0; j < cols; j++) ...[
               if (j > 0) const SizedBox(width: 10),
-              Expanded(child: i + j < list.length ? _configCard(list[i + j]) : const SizedBox.shrink()),
+              Expanded(child: i + j < g.value.length ? _configCard(g.value[i + j]) : const SizedBox.shrink()),
             ],
           ]),
-        ),
-      ));
+        ));
+      }
     }
     return Stack(children: [
       _configs.isEmpty
@@ -2147,7 +2162,7 @@ class _DashboardState extends State<Dashboard> {
           child: Column(children: [
             _header(),
             Expanded(
-              child: IndexedStack(index: _tab, children: [_dbOk ? _statsTab() : _needDb(), _dbOk ? _usersTab() : _needDb(), _dbOk ? _configsTab() : _needDb(), const DbTab(), _dbOk ? LogsTab(client: widget.client) : _needDb()]),
+              child: IndexedStack(index: _tab, children: [_dbOk ? _statsTab() : _needDb(), _dbOk ? _usersTab() : _needDb(), _dbOk ? _configsTab() : _needDb(), const DbTab(), _dbOk ? LogsTab(client: widget.client) : _needDb(), _dbOk ? ProtonPage(client: widget.client, onDone: _load) : _needDb()]),
             ),
           ]),
         ),
@@ -2166,6 +2181,22 @@ String _logReason(String code) {
       return 'تونل وصل شد ولی اینترنت واقعی عبور نکرد (همه‌ی روش‌های اتصال امتحان شد)';
     case 'ok':
       return 'اتصال با موفقیت برقرار شد';
+    case 'app_error':
+      return 'خطای کنترل‌نشده‌ی برنامه (استثنا/کرش)';
+    case 'sync_failed':
+      return 'دریافت لیست کانفیگ‌ها از سرور ناموفق بود';
+    case 'bad_link':
+      return 'لینک کانفیگ معتبر نیست یا اضافه نشد';
+    case 'aether_scan':
+      return 'جستجوی بهترین مسیر Aether نتیجه‌ای نداد';
+    case 'update_failed':
+      return 'بررسی یا دانلود به‌روزرسانی ناموفق بود';
+    case 'ip_lookup_failed':
+      return 'خواندن آی‌پی (صفحه‌ی آی‌پی من) ناموفق بود';
+    case 'app_tunnel_add_failed':
+      return 'افزودن برنامه به تونل برنامه‌ها ناموفق بود';
+    case 'backup_restore_failed':
+      return 'بازیابی پشتیبان ابری ناموفق بود';
     case 'no_data':
       return 'تونل وصل شد و درخواست کوچک جواب داد ولی دانلود/آپلود واقعی عبور نکرد (MTU یا قطع داده)';
     case 'awg_unsupported':
@@ -2206,10 +2237,6 @@ String _logReason(String code) {
       return 'کاربر در حین اتصال از برنامه خارج شد';
     case 'sync_failed':
       return 'دریافت لیست کانفیگ‌ها از سرور شکست خورد';
-    case 'firefox_error':
-      return 'خطا در بخش Firefox';
-    case 'firefox_unverified':
-      return 'اتصال Firefox بالا آمد ولی تأیید نشد';
     default:
       return 'خطای نامشخص';
   }
@@ -2227,6 +2254,24 @@ class _LogsTabState extends State<LogsTab> {
   List<Map<String, dynamic>> _rows = [];
   bool _busy = false;
   String _err = '';
+  // فیلتر: all | ok | fail | aether
+  String _filter = 'all';
+
+  bool _isAether(Map<String, dynamic> r) => '${r['engine']}'.toLowerCase().contains('aether') || '${r['config']}'.toLowerCase().contains('aether');
+  List<Map<String, dynamic>> get _shown => _rows.where((r) {
+        switch (_filter) {
+          case 'ok':
+            return '${r['code']}' == 'ok';
+          case 'fail':
+            return '${r['code']}' != 'ok';
+          case 'app':
+            return '${r['code']}' == 'app_error';
+          case 'other':
+            return '${r['code']}' != 'ok' && '${r['code']}' != 'app_error' && !'${r['area']}'.contains('اتصال') && !'${r['area']}'.contains('دکمه');
+          default:
+            return true;
+        }
+      }).toList();
 
   @override
   void initState() {
@@ -2275,11 +2320,19 @@ class _LogsTabState extends State<LogsTab> {
     final okRow = '${r['code']}' == 'ok';
     b.writeln(t.isEmpty ? 'محل: ${r['area']}' : 'کاربر به کانفیگ «$t» ${okRow ? 'وصل شد' : 'وصل نشد'}  (محل: ${r['area']})');
     if ('${r['config']}'.isNotEmpty) b.writeln('کانفیگ: ${r['config']}');
+    if ('${r['engine']}'.isNotEmpty) b.writeln('موتور/مسیر: ${r['engine']}');
+    final ms = (r['ms'] as num?)?.toInt() ?? 0;
+    if (ms > 0) b.writeln('مدت اتصال: ${(ms / 1000).toStringAsFixed(1)} ثانیه');
     b.writeln('${okRow ? 'نتیجه' : 'دلیل'}: ${_reasonOf(r)}  [code: ${r['code']}]');
     final d = '${r['detail']}'.trim();
     if (d.isNotEmpty) {
-      b.writeln('جزئیات:');
+      b.writeln('جزئیات مراحل:');
       b.writeln(d);
+    }
+    final c = '${r['core']}'.trim();
+    if (c.isNotEmpty) {
+      b.writeln('خروجی هسته:');
+      b.writeln(c);
     }
     return b.toString().trimRight();
   }
@@ -2304,23 +2357,38 @@ class _LogsTabState extends State<LogsTab> {
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 110),
         children: [
           Row(children: [
-            Expanded(child: Text('لاگ اتصال‌ها (${_rows.length})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+            Expanded(child: Text('لاگ خطاها و اتصال‌ها (${_shown.length}${_shown.length != _rows.length ? ' از ${_rows.length}' : ''})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
             IconButton(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh_rounded, color: accent2)),
             IconButton(onPressed: _rows.isEmpty ? null : _clear, icon: const Icon(Icons.delete_sweep_rounded, color: neonRed)),
           ]),
-          const Text('کاربر فقط یک پیام ساده می‌بیند؛ جزئیات هر خطا، کانفیگ و دلیل شکست اینجا ثبت می‌شود.', style: TextStyle(color: sub, fontSize: 12)),
+          const Text('کاربر فقط یک پیام کوتاه بالای صفحه می‌بیند؛ جزئیات هر خطا (دستگاه، شبکه، مراحل، خروجی هسته و رویدادهای اخیر) اینجا بخش‌بندی‌شده ثبت می‌شود.', style: TextStyle(color: sub, fontSize: 12)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            Pill('موفق ${_rows.where((r) => '${r['code']}' == 'ok').length}', neonGreen),
+            Pill('ناموفق ${_rows.where((r) => '${r['code']}' != 'ok' && '${r['code']}' != 'app_error').length}', neonAmber),
+            Pill('خطای برنامه ${_rows.where((r) => '${r['code']}' == 'app_error').length}', neonRed),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final f in const [('all', 'همه'), ('ok', 'موفق'), ('fail', 'ناموفق'), ('app', 'خطای برنامه'), ('other', 'سایر بخش‌ها')])
+              ChoiceChip(
+                label: Text(f.$2),
+                selected: _filter == f.$1,
+                onSelected: (_) => setState(() => _filter = f.$1),
+              ),
+          ]),
           const SizedBox(height: 8),
           OutlinedButton.icon(
-            onPressed: _rows.isEmpty ? null : () => _copy(_rows.map(_fmt).join('\n\n----------------------------------------\n\n'), 'همه‌ی ${_rows.length} لاگ کپی شد'),
+            onPressed: _shown.isEmpty ? null : () => _copy(_shown.map(_fmt).join('\n\n----------------------------------------\n\n'), 'همه‌ی ${_shown.length} لاگ کپی شد'),
             icon: const Icon(Icons.copy_all_rounded, size: 18),
-            label: const Text('کپی تمام لاگ‌ها'),
+            label: Text(_filter == 'all' ? 'کپی تمام لاگ‌ها' : 'کپی لاگ‌های این فیلتر'),
           ),
           const SizedBox(height: 10),
           if (_err.isNotEmpty) GlassCard(glow: neonRed, margin: const EdgeInsets.only(bottom: 10), child: Text(_err, style: const TextStyle(fontSize: 12.5))),
           if (_busy && _rows.isEmpty) const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator())),
-          if (!_busy && _rows.isEmpty && _err.isEmpty)
+          if (!_busy && _shown.isEmpty && _err.isEmpty)
             const Padding(padding: EdgeInsets.all(30), child: Center(child: Text('لاگی ثبت نشده است', style: TextStyle(color: sub)))),
-          for (final r in _rows)
+          for (final r in _shown)
             GlassCard(
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(14),
@@ -2344,6 +2412,13 @@ class _LogsTabState extends State<LogsTab> {
                   const SizedBox(height: 4),
                   Text('محل: ${r['area']}', style: const TextStyle(color: sub, fontSize: 12)),
                 ],
+                if ('${r['engine']}'.isNotEmpty || ((r['ms'] as num?)?.toInt() ?? 0) > 0) ...[
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 6, runSpacing: 4, children: [
+                    if ('${r['engine']}'.isNotEmpty) Pill('${r['engine']}', _isAether(r) ? neonViolet : accent2, icon: Icons.memory_rounded, ltr: true),
+                    if (((r['ms'] as num?)?.toInt() ?? 0) > 0) Pill('${(((r['ms'] as num).toInt()) / 1000).toStringAsFixed(1)}s', neonAmber, icon: Icons.timer_rounded, ltr: true),
+                  ]),
+                ],
                 if ('${r['config']}'.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Directionality(
@@ -2353,9 +2428,14 @@ class _LogsTabState extends State<LogsTab> {
                 ],
                 if ('${r['detail']}'.trim().isNotEmpty) ...[
                   const SizedBox(height: 6),
+                  _LogDetail('${r['detail']}'.trim()),
+                ],
+                if ('${r['core']}'.trim().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  const Text('خروجی هسته:', style: TextStyle(color: sub, fontSize: 11.5, fontWeight: FontWeight.w700)),
                   Directionality(
                     textDirection: TextDirection.ltr,
-                    child: SelectableText('${r['detail']}'.trim(), style: const TextStyle(color: sub, fontSize: 11.5, height: 1.5)),
+                    child: SelectableText('${r['core']}'.trim(), style: const TextStyle(color: sub, fontSize: 11, height: 1.5, fontFamily: 'monospace')),
                   ),
                 ],
                 const SizedBox(height: 8),
@@ -2382,7 +2462,7 @@ class DbTab extends StatefulWidget {
 }
 
 class _DbTabState extends State<DbTab> {
-  final _url = TextEditingController(text: prefs.getString('sb_url') ?? 'https://wduhnvfezwckmyihxxpy.supabase.co');
+  final _url = TextEditingController(text: prefs.getString('sb_url') ?? 'https://ascgvowmdxnqmlcqhhlt.supabase.co');
   final _key = TextEditingController(text: prefs.getString('sb_key') ?? '');
   final _anon = TextEditingController(text: prefs.getString('sb_anon') ?? '');
   final _ghToken = TextEditingController(text: prefs.getString('gh_token') ?? '');
@@ -2901,6 +2981,20 @@ class _DbTabState extends State<DbTab> {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('SQL نسخه‌ی $kSqlVersion کپی شد؛ در Supabase › SQL Editor بچسبان و Run بزن')));
             }, const [neonViolet, accent]),
             const SizedBox(height: 8),
+            _gradBtn('کپی SQL و باز کردن SQL Editor همین پروژه', Icons.open_in_new_rounded, () async {
+              final messenger = ScaffoldMessenger.of(context);
+              final ref = RegExp(r'(?:https://([a-z0-9]{15,})\.supabase\.co|project/([a-z0-9]{15,}))').firstMatch(_url.text.trim());
+              if (ref == null) {
+                messenger.showSnackBar(const SnackBar(content: Text('اول آدرس پروژه را درست وارد کن')));
+                return;
+              }
+              await Clipboard.setData(ClipboardData(text: kSetupSql));
+              final link = Uri.parse('https://supabase.com/dashboard/project/${ref.group(1) ?? ref.group(2)}/sql/new');
+              if (!await launchUrl(link, mode: LaunchMode.externalApplication)) {
+                messenger.showSnackBar(SnackBar(content: Text('باز نشد؛ دستی برو به: $link')));
+              }
+            }, const [neonViolet, accent]),
+            const SizedBox(height: 8),
             const Text('Supabase › SQL Editor › New query › بچسبان › Run. چند بار اجرا شود امن است و داده‌ها پاک نمی‌شوند.', style: TextStyle(color: sub, fontSize: 11, height: 1.6)),
           ]),
         ),
@@ -3070,7 +3164,9 @@ class _DbTabState extends State<DbTab> {
       const SizedBox(height: 14),
       Reveal(index: 1, child: _supabaseCard()),
       const SizedBox(height: 14),
-      Reveal(index: 2, child: _ghCard()),
+      Reveal(index: 2, child: GhNeedBadge(client: _cl())),
+      const SizedBox(height: 14),
+      Reveal(index: 2, child: SyncSettingsCard(cl: _cl)),
       const SizedBox(height: 14),
       Reveal(index: 3, child: _backupCard()),
       const SizedBox(height: 14),
@@ -3400,6 +3496,80 @@ class _CoresPageState extends State<CoresPage> {
             ),
         ]),
       ),
+    );
+  }
+}
+
+
+/// جزئیات یک لاگ: بخش‌هایی که با «━ عنوان» شروع می‌شوند (خلاصه / دستگاه و برنامه / شبکه و تنظیمات / جزئیات /
+/// آخرین رویدادهای برنامه) جدا و خوانا نشان داده می‌شوند؛ لاگ‌های قدیمی بدون بخش، همان متن ساده‌اند.
+class _LogDetail extends StatelessWidget {
+  final String text;
+  const _LogDetail(this.text);
+
+  static Color _col(String t) {
+    if (t.contains('خلاصه')) return neonAmber;
+    if (t.contains('شبکه')) return accent2;
+    if (t.contains('جزئیات')) return neonViolet;
+    return sub;
+  }
+
+  static IconData _icon(String t) {
+    if (t.contains('خلاصه')) return Icons.fact_check_rounded;
+    if (t.contains('دستگاه')) return Icons.phone_android_rounded;
+    if (t.contains('شبکه')) return Icons.network_check_rounded;
+    if (t.contains('جزئیات')) return Icons.list_alt_rounded;
+    return Icons.history_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secs = <MapEntry<String, List<String>>>[];
+    var cur = '';
+    var buf = <String>[];
+    void flush() {
+      if (cur.isNotEmpty || buf.any((e) => e.trim().isNotEmpty)) secs.add(MapEntry(cur, buf));
+      buf = <String>[];
+    }
+
+    for (final l in text.split('\n')) {
+      if (l.startsWith('━ ')) {
+        flush();
+        cur = l.substring(2).trim();
+      } else {
+        buf.add(l);
+      }
+    }
+    flush();
+    if (secs.isEmpty || (secs.length == 1 && secs.first.key.isEmpty)) {
+      return Directionality(textDirection: TextDirection.ltr, child: SelectableText(text, style: const TextStyle(color: sub, fontSize: 11.5, height: 1.5)));
+    }
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final s in secs)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            decoration: BoxDecoration(color: _col(s.key).withOpacity(0.07), borderRadius: BorderRadius.circular(12), border: Border.all(color: _col(s.key).withOpacity(0.22))),
+            child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                initiallyExpanded: !(s.key.contains('دستگاه') || s.key.contains('رویدادهای')),
+                tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+                childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                dense: true,
+                leading: Icon(_icon(s.key), size: 18, color: _col(s.key)),
+                title: Text(s.key.isEmpty ? 'متن' : s.key, style: TextStyle(color: _col(s.key), fontSize: 13, fontWeight: FontWeight.w800)),
+                children: [
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SelectableText(s.value.join('\n').trim(), style: const TextStyle(color: sub, fontSize: 12, height: 1.65)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ]),
     );
   }
 }

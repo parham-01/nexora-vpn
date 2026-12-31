@@ -5,6 +5,11 @@ class AndroidVpn {
   bool get supported => false;
 
   static String libDiag = '';
+  static String lastFail = '';
+  static String lastError = '';
+  static String lastNote = '';
+
+  static Future<void> loadNativeDir() async {}
 
   static String get packageName => '';
   static String? get nativeLibDir => null;
@@ -14,11 +19,15 @@ class AndroidVpn {
 
   Future<void> init(AndroidStatusCb cb) async {}
 
-  Future<bool> start(String link, String remark, Map<String, dynamic> outbound, {List<String> dns = const [], int profile = 0}) async => false;
+  Future<bool> start(String link, String remark, Map<String, dynamic>? outbound, {List<String> dns = const [], int profile = 0}) async => false;
+
+  String chainConfig(int socksPort, List<String> dns) => '';
 
   Future<bool> startChain(String remark, int socksPort, {List<String> dns = const []}) async => false;
 
+  Future<int> connectedDelay() async => -1;
+
   Future<void> stop() async {}
 
-  Future<int> delay(String link, Map<String, dynamic> outbound, {List<String> dns = const []}) async => -1;
+  Future<int> delay(String link, Map<String, dynamic>? outbound, {List<String> dns = const []}) async => -1;
 }

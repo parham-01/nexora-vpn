@@ -5,10 +5,15 @@ import 'splash.dart';
 import 'cloud_backup.dart';
 import 'store.dart';
 import 'sim_env.dart';
+import 'scroll_lock.dart';
+import 'error_center.dart';
+import 'remote_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorCenter.install();
   await Store.init();
+  RemoteSettings.init(); // کش تنظیمات همگام‌شده از ادمین (بی‌صدا)
   CloudBackup.hook();
   runApp(const App());
 }
@@ -54,7 +59,10 @@ class App extends StatelessWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        builder: SimEnv.appBuilder,
+        builder: (ctx, child) {
+          final inner = SimEnv.appBuilder != null ? SimEnv.appBuilder!(ctx, child) : child;
+          return ErrorBannerHost(child: ScrollLockGuard(child: inner ?? const SizedBox.shrink()));
+        },
         home: const SplashGate(),
       ),
     );

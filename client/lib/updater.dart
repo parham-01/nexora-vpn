@@ -3,14 +3,23 @@ import 'sim_env.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'store.dart';
+import 'remote_settings.dart';
+import 'personal_tunnel.dart';
 
 /// مخزن اصلی پروژه که ریلیزها در آن منتشر می‌شود: https://github.com/parham-01/nexora-vpn (بخش Releases)
 /// آخرین نسخه از https://api.github.com/repos/parham-01/nexora-vpn/releases/latest خوانده می‌شود.
-const String kUpdateRepo = 'parham-01/nexora-vpn';
+const String kDefaultUpdateRepo = String.fromEnvironment('UPDATE_REPO', defaultValue: 'parham-01/nexora-vpn');
+
+/// مخزن به‌روزرسانی؛ ادمین می‌تواند از «همگام‌سازی تنظیمات» عوضش کند (کلید update_repo)
+String get kUpdateRepo {
+  final r = RemoteSettings.str('update_repo');
+  return RegExp(r'^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$').hasMatch(r) ? r : kDefaultUpdateRepo;
+}
 
 /// نسخه‌ی برنامه که ورک‌فلو هنگام بیلد می‌گذارد (مثلاً 1.0.42). روی اندروید نسخه‌ی واقعی نصب‌شده خوانده می‌شود.
 const String kAppVersion = String.fromEnvironment('APP_VERSION');
@@ -23,11 +32,16 @@ class AppInfo {
 }
 
 class ReleaseAsset {
-  ReleaseAsset(this.name, this.url, this.size, [this.apiUrl = '']);
+  ReleaseAsset(this.name, this.url, this.size, [this.apiUrl = '', this.plat = '', this.arch = '', this.installer = false]);
   final String name;
   final String url; // browser_download_url
   final int size;
   final String apiUrl; // برای ریپوی خصوصی (با توکن)
+
+  /// برچسب‌هایی که اپ ادمین (صفحه‌ی «آپدیت») بعد از تشخیص خودکار گذاشته؛ خالی = تشخیص با نام فایل
+  final String plat; // android | windows | macos | linux
+  final String arch; // x64 | arm64 | x86 | arm32 | universal
+  final bool installer;
 
   /// ریپوی خصوصی با آدرس API دانلود می‌شود؛ عمومی با آدرس مرورگر.
   String get downloadUrl => url;
@@ -41,10 +55,17 @@ class ReleaseInfo {
   final List<ReleaseAsset> assets;
 
   /// نسخه‌ی تمیز (بدون v)
-  String get version => tag.replaceFirst(RegExp(r'^[vV]'), '');
+  String get version {
+    final m = RegExp(r'\d+(?:\.\d+)+').firstMatch(tag) ?? RegExp(r'\d+(?:\.\d+)+').firstMatch(name);
+    return m != null ? m.group(0)! : tag.replaceFirst(RegExp(r'^[vV]'), '');
+  }
 
   /// دارایی مناسب همین دستگاه (APK / نصب‌کننده‌ی ویندوز / dmg / tar.gz لینوکس)؛ نسخه‌ی ادمین هرگز انتخاب نمی‌شود.
   ReleaseAsset? assetFor(String abi) {
+    // فهرست برچسب‌دار (منتشرشده از اپ ادمین): دقیقاً بر اساس سیستم‌عامل و معماری، بدون حدس از روی نام
+    final tagged = assets.where((a) => a.plat.isNotEmpty).toList();
+    if (tagged.isNotEmpty) return Updater.taggedFor(tagged, abi);
+
     final all = assets.where((a) => !a.name.toLowerCase().contains('admin')).toList();
     ReleaseAsset? first(bool Function(String n) test) {
       for (final a in all) {
@@ -113,8 +134,7 @@ class Updater {
 
   /// توکنی که از اپ ادمین ذخیره شده را بی‌صدا می‌گیرد (برای ریپوی خصوصی و جلوگیری از Rate Limit).
   static Future<void> syncToken() async {
-    final t = await Api.appSetting('github_token');
-    if (t.isNotEmpty && t != token) await Store.setStr('gh_token', t);
+    await Store.setStr('gh_token', '');
   }
 
   // ------------------------------------------------------------ نسخه‌ی نصب‌شده
@@ -142,8 +162,31 @@ class Updater {
 
   // ------------------------------------------------------------ خواندن ریلیزها از GitHub
   static Future<dynamic> _getJson(String url, {bool withToken = true}) async {
+    Object? last;
+    for (final mode in const [0, 1, 2]) {
+      try {
+        return await _getJsonOnce(url, withToken, mode);
+      } on FormatException {
+        rethrow;
+      } catch (e) {
+        if (e is HttpException && RegExp(r'^HTTP \d{3}').hasMatch(e.message)) rethrow;
+        last = e;
+      }
+    }
+    throw last ?? const HttpException('network');
+  }
+
+  static Future<dynamic> _getJsonOnce(String url, bool withToken, int mode) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
+      final uri0 = Uri.parse(url);
+      if (mode == 1) {
+        final ip = await PersonalTunnel.resolve(uri0.host);
+        if (ip == null) throw const SocketException('dns_failed');
+        client.connectionFactory = (u, ph, pp) => Socket.startConnect(ip, 443);
+      } else if (mode == 2) {
+        client.findProxy = (_) => 'PROXY 127.0.0.1:10809';
+      }
       final req = await client.getUrl(Uri.parse(url));
       req.headers.set('Accept', 'application/vnd.github+json');
       req.headers.set('X-GitHub-Api-Version', '2022-11-28');
@@ -189,6 +232,21 @@ class Updater {
   /// جدیدترین ریلیزی که برای همین سیستم‌عامل فایل نصب دارد (draft/pre-release نادیده گرفته می‌شود).
   /// اگر مثلاً فقط نسخه‌ی ویندوز منتشر شده باشد، کاربر اندروید پیام کاذب نمی‌گیرد.
   static Future<ReleaseInfo> latest({String abi = ''}) async {
+    // ۱) آپدیتی که ادمین دستی منتشر کرده (اگر فایل مناسب همین سیستم را دارد)
+    final manual = _fromManifest();
+    final m = manual != null && manual.assetFor(abi) != null ? manual : null;
+    try {
+      final g = await _githubLatest(abi);
+      if (m == null || (g.assetFor(abi) != null && isNewer(g.version, m.version))) return g;
+      return m;
+    } catch (_) {
+      if (m != null) return m;
+      rethrow;
+    }
+  }
+
+  static Future<ReleaseInfo> _githubLatest(String abi) async {
+    // ۲) آخرین ریلیز مخزن GitHub
     try {
       final one = await _fetch('https://api.github.com/repos/$kUpdateRepo/releases/latest');
       if (one is Map<String, dynamic> && one['draft'] != true && one['prerelease'] != true) {
@@ -206,7 +264,7 @@ class Updater {
       newest ??= r;
       if (r.assetFor(abi) != null) {
         // بین ریلیزهای دارای فایل، بالاترین نسخه
-        if (_best == null || isNewer(r.tag, _best!.tag)) _best = r;
+        if (_best == null || isNewer(r.version, _best!.version)) _best = r;
       }
     }
     final pick = _best ?? newest;
@@ -217,12 +275,77 @@ class Updater {
 
   static ReleaseInfo? _best;
 
-  static List<int> _nums(String v) => RegExp(r'\d+').allMatches(v).map((m) => int.parse(m.group(0)!)).toList();
+  // ------------------------------------------------------------ آپدیت دستی از اپ ادمین (کلید update_manifest)
+  static String _archKey(String abi) {
+    final s = abi.toLowerCase();
+    if (s.contains('arm64') || s.contains('aarch64')) return 'arm64';
+    if (s.startsWith('arm')) return 'arm32';
+    if (s.contains('x86_64') || s.contains('amd64') || s.contains('x64')) return 'x64';
+    if (s == 'x86' || s.contains('i386') || s.contains('i686')) return 'x86';
+    return 'x64';
+  }
+
+  static int _rank(String plat, String name) {
+    final n = name.toLowerCase();
+    if (plat == 'windows') return n.endsWith('.exe') ? 0 : (n.endsWith('.msi') ? 1 : 2);
+    if (plat == 'macos') return n.endsWith('.dmg') ? 0 : (n.endsWith('.pkg') ? 1 : 2);
+    if (plat == 'linux') return (n.endsWith('.tar.gz') || n.endsWith('.tgz')) ? 0 : (n.endsWith('.appimage') ? 1 : 2);
+    return 0;
+  }
+
+  /// از بین فایل‌های برچسب‌دار، مناسب‌ترین برای همین دستگاه (سیستم‌عامل + معماری)
+  static ReleaseAsset? taggedFor(List<ReleaseAsset> tagged, String abi) {
+    final plat = Platform.isAndroid ? 'android' : (Platform.isWindows ? 'windows' : (Platform.isMacOS ? 'macos' : (Platform.isLinux ? 'linux' : '')));
+    if (plat.isEmpty) return null;
+    final mine = tagged.where((e) => e.plat == plat && !e.name.toLowerCase().contains('admin')).toList();
+    if (mine.isEmpty) return null;
+    final a = _archKey(abi);
+    final order = <String>[
+      if (plat == 'android' && abi.isEmpty) 'universal',
+      a,
+      'universal',
+      if (a == 'arm64' && (plat == 'windows' || plat == 'macos')) 'x64', // ARM64 ویندوز/مک نسخه‌ی x64 را هم اجرا می‌کند
+    ];
+    for (final want in order) {
+      final c = mine.where((e) => e.arch == want).toList();
+      if (c.isEmpty) continue;
+      c.sort((x, y) => _rank(plat, x.name).compareTo(_rank(plat, y.name)));
+      return c.first;
+    }
+    return plat == 'android' ? mine.first : null;
+  }
+
+  static ReleaseInfo? _fromManifest() {
+    final raw = RemoteSettings.str('update_manifest');
+    if (raw.isEmpty) return null;
+    try {
+      final j = jsonDecode(raw);
+      if (j is! Map) return null;
+      final list = <ReleaseAsset>[];
+      for (final e in (j['assets'] as List? ?? const [])) {
+        if (e is! Map) continue;
+        final u = '${e['u'] ?? ''}';
+        if (!u.startsWith('https://')) continue;
+        list.add(ReleaseAsset('${e['n'] ?? ''}', u, (e['s'] as num?)?.toInt() ?? 0, '', '${e['p'] ?? ''}', '${e['a'] ?? ''}', e['i'] == 1));
+      }
+      if (list.isEmpty) return null;
+      final ver = '${j['version'] ?? ''}';
+      return ReleaseInfo('${j['tag'] ?? 'v$ver'}', 'NEXORA $ver', '${j['notes'] ?? ''}', list);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static List<int> _nums(String v) {
+    final m = RegExp(r'\d+(?:\.\d+)+').firstMatch(v);
+    if (m == null) return const [];
+    return m.group(0)!.split('.').map((e) => int.parse(e)).toList();
+  }
 
   /// آیا تگ ریلیز از نسخه‌ی نصب‌شده جدیدتر است؟ (مقایسه‌ی عددی x.y.z)
   static bool isNewer(String tag, String current) {
     final a = _nums(tag), b = _nums(current);
-    if (a.isEmpty) return false;
+    if (a.isEmpty || b.isEmpty) return false;
     final n = a.length > b.length ? a.length : b.length;
     for (var i = 0; i < n; i++) {
       final x = i < a.length ? a[i] : 0;
@@ -240,12 +363,22 @@ class Updater {
       await syncToken();
       final info = await appInfo();
       final r = await latest(abi: info.abi);
-      if (r.assetFor(info.abi) == null) return null;
-      return isNewer(r.tag, info.versionName) ? r : null;
+      if (r.assetFor(info.abi) == null) {
+        available.value = null;
+        return null;
+      }
+      final res = isNewer(r.version, info.versionName) ? r : null;
+      available.value = res; // بخش «اعلان‌ها» همین را نشان می‌دهد
+      checkedAt = DateTime.now();
+      return res;
     } catch (_) {
-      return null;
+      return null; // خطای شبکه: نتیجه‌ی قبلی (اگر بود) می‌ماند
     }
   }
+
+  /// آخرین نسخه‌ی جدیدتری که پیدا شده (null = آپدیتی نیست یا هنوز چک نشده). اعلان‌ها و نشان قرمز زنگ از این می‌خوانند.
+  static final ValueNotifier<ReleaseInfo?> available = ValueNotifier<ReleaseInfo?>(null);
+  static DateTime checkedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   // ------------------------------------------------------------ دانلود / نصب
   static Future<void> start(ReleaseInfo release, ReleaseAsset asset) {

@@ -1,3 +1,5 @@
+import 'home_nexora.dart';
+import 'intro_page.dart' show TourTarget;
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math';
@@ -462,6 +464,18 @@ class _SlideSwitchState extends State<SlideSwitch> {
   // بعد از کشیدن/لمس، تا شروع واقعی اتصال دکمه همان‌جا (سمت اتصال) می‌ماند و برنمی‌گردد
   bool _pending = false;
   Timer? _pendingTimer;
+  // بعد از کشیدن/لمس برای قطع، دکمه همان‌جا (سمت قطع) می‌ماند تا قطع انجام شود
+  bool _pendingOff = false;
+
+  Future<void> _wantDisconnect() async {
+    if (_pendingOff) return;
+    setState(() => _pendingOff = true);
+    try {
+      final r = Function.apply(widget.onChanged, [false]);
+      if (r is Future) await r;
+    } catch (_) {}
+    if (mounted) setState(() => _pendingOff = false);
+  }
 
   void _wantConnect() {
     _pendingTimer?.cancel();
@@ -500,7 +514,7 @@ class _SlideSwitchState extends State<SlideSwitch> {
   Widget build(BuildContext context) {
     final on = widget.on;
     final working = widget.busy || _pending;
-    final target = (on || working) ? 0.0 : maxX;
+    final target = _pendingOff ? maxX : ((on || working) ? 0.0 : maxX);
     final glow = on ? green : neon;
     final edge = on ? green : cyan;
     return RepaintBoundary(
@@ -509,23 +523,25 @@ class _SlideSwitchState extends State<SlideSwitch> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: working ? null : () => on ? widget.onChanged(false) : _wantConnect(),
+            onTap: (working || _pendingOff) ? null : () => on ? _wantDisconnect() : _wantConnect(),
             onHorizontalDragStart: (_) {
-              if (working) return;
+              if (working || _pendingOff) return;
               _dragging = true;
               _drag.value = target;
             },
             onHorizontalDragUpdate: (d) {
               if (_dragging) _drag.value = (_drag.value + d.delta.dx).clamp(0.0, maxX);
             },
-            onHorizontalDragEnd: (_) {
+            onHorizontalDragEnd: (d) {
               if (!_dragging) return;
-              final wantOn = _drag.value < maxX / 2;
+              final vel = d.primaryVelocity ?? 0;
+              // با کشیدن کوتاه یا پرتاب سریع هم کار کند (حدود یک‌سوم مسیر یا سرعت کافی)
+              final wantOn = on ? !(_drag.value > maxX * 0.3 || vel > 250) : (_drag.value < maxX * 0.7 || vel < -250);
               if (wantOn && !on && !working) {
                 // دکمه همان‌جا (سمت اتصال) می‌ماند و می‌چرخد
                 _wantConnect();
               } else if (!wantOn && on && !working) {
-                widget.onChanged(false);
+                _wantDisconnect();
               }
               setState(() => _dragging = false);
             },
@@ -605,7 +621,7 @@ class _SlideSwitchState extends State<SlideSwitch> {
             ),
           ),
           const SizedBox(height: 12),
-          Text(working ? 'Connecting...' : (on ? 'Connected' : 'Tap to Connect'),
+          Text(_pendingOff ? 'در حال قطع اتصال' : working ? 'در حال برقراری اتصال' : (on ? 'متصل شدی' : 'برای اتصال بکش یا لمس کن'),
               style: TextStyle(color: on ? green : const Color(0xFF9FB0DA), fontSize: 16, letterSpacing: 0.4)),
         ]),
       ),
@@ -647,43 +663,78 @@ class DesktopSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = P.of(context);
-    Widget item(int i, IconData ic, String t) => _SideItem(sel: i == index, icon: ic, label: t, onTap: () => onTap(i));
-
-    return Container(
-      width: 236,
-      margin: const EdgeInsets.all(14),
-      padding: const EdgeInsets.fromLTRB(14, 24, 14, 16),
-      decoration: BoxDecoration(
-        color: p.card.withOpacity(0.9),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: p.border.withOpacity(0.6)),
-      ),
-      child: Column(children: [
-        const Brand(size: 84),
-        const SizedBox(height: 12),
-        NexoraWordmark(fontSize: 20, textColor: p.text),
-        const SizedBox(height: 28),
-        item(0, Icons.home_rounded, 'اتصال'),
-        item(1, Icons.tune_rounded, 'تنظیمات'),
-        item(2, Icons.info_outline_rounded, 'اطلاعات'),
-        item(3, Icons.public_rounded, 'فایرفاکس'),
-        const Spacer(),
-        ValueListenableBuilder<VpnStatus>(
-          valueListenable: VpnService.I.status,
-          builder: (context, s, _) {
-            final on = s.phase == Phase.on;
-            final col = on ? const Color(0xFF29E07F) : (s.phase == Phase.connecting ? Colors.amber : p.sub);
-            return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Container(width: 10, height: 10, decoration: BoxDecoration(color: col, shape: BoxShape.circle)),
-              const SizedBox(width: 8),
-              Text(on ? 'متصل' : (s.phase == Phase.connecting ? 'در حال اتصال...' : 'قطع'), style: TextStyle(color: col, fontSize: 13, fontWeight: FontWeight.w700)),
-            ]);
-          },
+    Widget item(int i, IconData ic, String t) {
+      final sel = i == index;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: GestureDetector(
+          onTap: () => onTap(i),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                gradient: sel ? const LinearGradient(colors: [Color(0xFF1B5DFF), Color(0xFF0C3AB8)]) : null,
+                border: sel ? Border.all(color: const Color(0xFF3F8CFF)) : null,
+                boxShadow: sel ? const [BoxShadow(color: Color(0x551F6BFF), blurRadius: 18)] : null,
+              ),
+              child: Row(children: [
+                Icon(ic, color: sel ? Colors.white : const Color(0xFF6FA2FF), size: 26),
+                const SizedBox(width: 16),
+                Text(t, style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: sel ? FontWeight.w600 : FontWeight.w400)),
+              ]),
+            ),
+          ),
         ),
-        const SizedBox(height: 8),
-        Text('NEXORA v$kAppVersion', textDirection: TextDirection.ltr, style: TextStyle(color: p.sub.withOpacity(0.7), fontSize: 11)),
-      ]),
+      );
+    }
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Container(
+        width: 232,
+        padding: const EdgeInsets.fromLTRB(14, 22, 14, 16),
+        decoration: BoxDecoration(
+          color: const Color(0xAA050E33),
+          border: Border(right: BorderSide(color: kNxPanelEdge.withOpacity(0.45))),
+        ),
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 6, bottom: 28),
+            child: Row(children: [
+              Image.asset('assets/logo_mark.png', width: 46, height: 46, filterQuality: FilterQuality.medium),
+              const SizedBox(width: 8),
+              const Text('NEXORA', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w600, letterSpacing: 1.2)),
+            ]),
+          ),
+          item(0, Icons.home_rounded, 'Home'),
+          item(2, Icons.bar_chart_rounded, 'Info'),
+          item(4, Icons.location_on_rounded, 'My IP'),
+          item(1, Icons.settings_outlined, 'Settings'),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              color: const Color(0x331F6BFF),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: kNxPanelEdge.withOpacity(0.4)),
+            ),
+            child: Row(children: [
+              const Icon(Icons.workspace_premium_rounded, color: Color(0xFF6FA2FF), size: 34),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('NEXORA', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500)),
+                  Text('V$kAppVersion', style: const TextStyle(color: Color(0xFFAFC3F5), fontSize: 13)),
+                  const Text('Premium VPN', style: TextStyle(color: Color(0xFFAFC3F5), fontSize: 12.5)),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 }
@@ -695,34 +746,46 @@ class NavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = P.of(context);
-    Widget item(int i, IconData ic, String t) {
+    Widget item(int i, IconData ic, IconData icSel, String t, {String? tour}) {
       final sel = i == index;
-      return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => onTap(i),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(ic, color: sel ? p.accent2 : p.sub, size: 26),
-              const SizedBox(height: 3),
-              Text(t, style: TextStyle(color: sel ? p.text : p.sub, fontSize: 12, fontWeight: FontWeight.w700)),
-            ]),
-          ),
+      final w = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onTap(i),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(sel ? icSel : ic, color: sel ? kNxBlue : Colors.white, size: 27),
+            const SizedBox(height: 3),
+            Text(t, style: TextStyle(color: sel ? Colors.white : const Color(0xFFD5DEFA), fontSize: 13, fontWeight: sel ? FontWeight.w600 : FontWeight.w400)),
+            const SizedBox(height: 6),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: sel ? 44 : 0,
+              height: 3.5,
+              decoration: BoxDecoration(color: kNxBlue, borderRadius: BorderRadius.circular(3), boxShadow: sel ? const [BoxShadow(color: Color(0x881F6BFF), blurRadius: 8)] : null),
+            ),
+          ]),
         ),
       );
+      return Expanded(child: tour == null ? w : TourTarget(tour, w));
     }
 
     return SafeArea(
       top: false,
       child: Container(
-        decoration: BoxDecoration(color: p.card, border: Border(top: BorderSide(color: p.border.withOpacity(0.6)))),
-        child: Row(children: [
-          item(0, Icons.home_rounded, 'اتصال'),
-          item(2, Icons.info_outline_rounded, 'اطلاعات'),
-          item(3, Icons.public_rounded, 'فایرفاکس'),
-        ]),
+        decoration: BoxDecoration(
+          color: const Color(0xF2061030),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+          border: Border(top: BorderSide(color: kNxPanelEdge.withOpacity(0.5))),
+        ),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(children: [
+            item(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
+            item(2, Icons.info_outline_rounded, Icons.info_rounded, 'Info'),
+            item(4, Icons.location_on_outlined, Icons.location_on_rounded, 'My IP'),
+          ]),
+        ),
       ),
     );
   }

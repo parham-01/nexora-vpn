@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Adds the in-app updater (GitHub Releases + dataSync foreground download service) to the generated Android host.
-Run after tools/prepare_firefox_android.py:  python3 tools/prepare_updater_android.py client
+Run after tools/prepare_android_base.py:  python3 tools/prepare_updater_android.py client
 """
 from pathlib import Path
 import re

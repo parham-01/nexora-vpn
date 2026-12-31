@@ -1,3 +1,4 @@
+import 'error_center.dart';
 import 'dart:async';
 import 'sim_env.dart';
 import 'dart:convert';
@@ -8,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
-import 'firefox/firefox_service.dart';
 import 'store.dart';
 
 class CloudBackup {
@@ -19,7 +19,7 @@ class CloudBackup {
   static const _kOn = 'cb_on';
   static const _prefKeys = [
     'theme', 'lite3', 'serverId', 'auto_timezone_sync', 'stealth_fragment',
-    'upstream_proxy', 'upstream_proxy_on', 'ff_selected_account', 'ff_auto_switch', 'ff_desktop_mode',
+    'upstream_proxy', 'upstream_proxy_on', 
     // پروفایل و تنظیمات (نام، گزینه‌های عمومی و پیشرفته) + سرورهای شخصی
     'userName', 'share_name', 'autoConnect', 'notif', 'battery', 'system', 'advNotif',
     'confirm_disconnect', 'auto_off_h', 'usage_alert_mb', 'customConfigs', 'haptic', 'show_traffic', 'remind_h', 'total_cap_gb', 'monthly_reset', 'dns_choice', 'block_quic', 'block_torrent', 'block_stun', 'mux_on',
@@ -123,33 +123,25 @@ class CloudBackup {
   static Future<bool> push({bool force = false}) async {
     if (SimEnv.active) return false;
     if (_busy) return false;
-    final f = FirefoxService.I;
-    // بدون Firefox هم تنظیمات و پروفایل بکاپ می‌شود (فقط بخش اکانت‌های Firefox خالی می‌ماند)
-    final ff = f.supported && f.isReady;
     final auto = await autoEnabled();
-    if (!ff && !force && !auto) return false;
+    if (!force && !auto) return false;
     _busy = true;
     try {
       final p = await SharedPreferences.getInstance();
       final pr = await _prefs();
-      final sig = '${ff ? f.accounts.map((a) => '${a.id}:${a.enabled}').join(',') : ''}|${jsonEncode(pr)}';
+      final sig = '|${jsonEncode(pr)}';
       final last = DateTime.fromMillisecondsSinceEpoch(p.getInt(_kAt) ?? 0);
       final fresh = DateTime.now().difference(last).inHours < 12;
       if (!force && sig == p.getString(_kSig) && fresh) return false;
-      if (!force && !auto && (!ff || f.accounts.isEmpty)) return false;
       final c = await code();
-      Uint8List? zip;
-      if (ff && f.accounts.isNotEmpty) {
-        zip = (await (await f.ensureApi()).exportBackup()).bytes;
-      }
-      final payload = utf8.encode(jsonEncode({'v': 1, 'prefs': pr, 'core': zip == null ? '' : base64Encode(zip)}));
+      final payload = utf8.encode(jsonEncode({'v': 1, 'prefs': pr}));
       final blob = await _seal(c, payload);
       if (blob.length > _maxBytes) return false;
       final ok = await Api.saveBackup(await _id(c), blob);
       if (ok) {
         await p.setString(_kSig, sig);
         await p.setInt(_kAt, DateTime.now().millisecondsSinceEpoch);
-        await p.setBool(_kHad, ff && f.accounts.isNotEmpty);
+        await p.setBool(_kHad, false);
       }
       return ok;
     } catch (_) {
@@ -166,17 +158,7 @@ class CloudBackup {
   }
 
   static Future<void> autoRestore() async {
-    if (_autoTried) return;
     _autoTried = true;
-    try {
-      final p = await SharedPreferences.getInstance();
-      final c = p.getString(_kCode);
-      if (c == null || c.isEmpty) return;
-      if (!(p.getBool(_kHad) ?? false)) return;
-      final f = FirefoxService.I;
-      if (!f.isReady || f.accounts.isNotEmpty) return;
-      await restore(c);
-    } catch (_) {}
   }
 
   static Future<int> restore(String input) async {
@@ -203,17 +185,7 @@ class CloudBackup {
       if (t == 'i' && v is int) await p.setInt(k, v);
     }
     await Store.init();
-    var added = 0;
-    final core = '${data['core'] ?? ''}';
-    final f = FirefoxService.I;
-    if (core.isNotEmpty) {
-      if (!f.isReady) await f.initialize();
-      final r = await (await f.ensureApi()).importBackup(base64Decode(core));
-      added = r.added + r.updated;
-      await p.setBool(_kHad, true);
-    }
-    if (f.supported) await f.initialize();
-    return added;
+    return 0;
   }
 
   static Future<void> showSheet(BuildContext context) async {
@@ -289,6 +261,7 @@ class CloudBackup {
                         set(() { busy = false; msg = n > 0 ? '$n اکانت بازیابی شد' : 'تنظیمات بازیابی شد'; });
                       } catch (e) {
                         set(() { busy = false; msg = '$e'.replaceFirst('Bad state: ', '').replaceFirst('Exception: ', ''); });
+                        unawaited(ErrorCenter.log('پشتیبان‌گیری ابری / بازیابی', 'backup_restore_failed', reason: msg, detail: '$e'));
                       }
                     },
               icon: const Icon(Icons.cloud_download_rounded),

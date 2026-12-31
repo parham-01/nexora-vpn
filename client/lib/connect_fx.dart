@@ -44,7 +44,7 @@ class _StageCardState extends State<_StageCard> with SingleTickerProviderStateMi
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2800))..repeat();
 
   static const List<String> _heads = [
-    'در حال ساخت تونل شخصی…',
+    'آماده‌سازی اتصال…',
     'در حال بررسی مسیر امن…',
     'در حال تست پینگ واقعی (Relay)…',
     'در حال برقراری اتصال امن…',

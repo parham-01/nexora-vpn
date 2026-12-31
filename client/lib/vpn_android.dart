@@ -1,111 +1,129 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter_v2ray/flutter_v2ray.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 import 'app_tunnel.dart';
-import 'store.dart';
+import 'direct_engine.dart';
 import 'xray_config.dart';
 
 typedef AndroidStatusCb = void Function(String state, int up, int down, int upSpeed, int downSpeed, String duration);
 
 class AndroidVpn {
-  FlutterV2ray? _v2;
+  V2ray? _v2;
 
   bool get supported => true;
 
   Future<void> init(AndroidStatusCb cb) async {
-    _v2 = FlutterV2ray(onStatusChanged: (s) {
+    await loadNativeDir();
+    _v2 = V2ray(onStatusChanged: (s) {
       cb('${s.state}', _i(s.upload), _i(s.download), _i(s.uploadSpeed), _i(s.downloadSpeed), '${s.duration}');
     });
-    await _v2!.initializeV2Ray(
+    await _v2!.initialize(
       notificationIconResourceType: 'drawable',
       notificationIconResourceName: 'ic_stat_logo',
     );
   }
 
+  static String _osLibDir = '';
+
+  /// مسیر رسمی nativeLibraryDir از خود اندروید (مطمئن‌تر از خواندن /proc/self/maps)
+  static Future<void> loadNativeDir() async {
+    try {
+      final d = await const MethodChannel('nexora/apps').invokeMethod<String>('nativeLibDir');
+      if (d != null && d.isNotEmpty) _osLibDir = d;
+    } catch (_) {}
+  }
+
   int _i(dynamic v) => v is int ? v : int.tryParse('$v') ?? 0;
 
-  // profile 0: قوی‌ترین — outbound برنامه + فرگمنت (tlshello) + DoH رمزنگاری‌شده
-  // profile 1: متوسط — outbound برنامه + DNS ساده از داخل تونل (AsIs)
-  // profile 2: سازگار — کانفیگ پلاگین v2ray از لینک (مثل v2rayNG/V2Box) + DNS/مسیریابی ایمن؛ همان کانفیگی که «پینگ واقعی» با آن گرفته می‌شود
-  // profile 3: خام/مستقیم — کانفیگ پلاگین بدون هیچ تغییری
-  /// آیا پلاگین می‌تواند این لینک را خودش بخواند؟ (برای پروفایل خام)
+  /// Parse links and raw JSON exactly as the Parham Ray app does.
+  /// JSON configs are passed through unchanged; share links use the plugin parser.
+  ({String remark, String config}) _parhamConfig(String raw) {
+    final input = raw.trim();
+    if (input.isEmpty) throw const FormatException('کانفیگ خالی است');
+    if (input.startsWith('{')) {
+      final decoded = jsonDecode(input);
+      if (decoded is! Map) throw const FormatException('کانفیگ JSON معتبر نیست');
+      return (remark: "${decoded['remarks'] ?? 'JSON'}", config: input);
+    }
+    final parsed = V2ray.parseFromURL(input);
+    return (remark: parsed.remark, config: parsed.getFullConfiguration());
+  }
+
+  /// DirectEngine is a separate NEXORA mode, not an Xray share link.
+  String _directConfig() => jsonEncode(applyUserTuning(DirectEngine.shape(mobileBaseConfig())));
+
+  /// آیا پلاگین Parham Ray می‌تواند لینک/JSON را مستقیماً بخواند؟
   bool nativeParsable(String link) {
     try {
-      final u = FlutterV2ray.parseFromURL(link);
-      final m = jsonDecode(u.getFullConfiguration()) as Map<String, dynamic>;
-      final outs = m['outbounds'] as List? ?? [];
-      return outs.any((o) => o is Map && o['tag'] == 'proxy');
+      final parsed = _parhamConfig(link);
+      final decoded = jsonDecode(parsed.config);
+      return decoded is Map;
     } catch (_) {
       return false;
     }
   }
 
-  String _config(String link, Map<String, dynamic> outbound, List<String> dns, {int profile = 0}) {
-    // profile 3: «خام/مستقیم» — دقیقاً همان کانفیگی که پلاگین از لینک می‌سازد، بدون هیچ دستکاری (DNS، فرگمنت، مسیریابی)
-    if (profile == 3 && nativeParsable(link) && !(Store.upstreamProxyEnabled && Store.upstreamProxy.trim().isNotEmpty)) {
-      return FlutterV2ray.parseFromURL(link).getFullConfiguration();
-    }
-    if (profile == 2 && nativeParsable(link) && !(Store.upstreamProxyEnabled && Store.upstreamProxy.trim().isNotEmpty)) {
-      final u = FlutterV2ray.parseFromURL(link);
-      final nb = jsonDecode(u.getFullConfiguration()) as Map<String, dynamic>;
-      final nouts = List<dynamic>.from(nb['outbounds'] as List? ?? []);
-      if (!nouts.any((o) => o is Map && o['tag'] == 'direct')) nouts.add({'tag': 'direct', 'protocol': 'freedom', 'settings': {}});
-      if (!nouts.any((o) => o is Map && o['tag'] == 'block')) nouts.add({'tag': 'block', 'protocol': 'blackhole', 'settings': {}});
-      nb['outbounds'] = nouts;
-      nb['dns'] = dnsBlock(dns, safe: true);
-      final nr = Map<String, dynamic>.from(nb['routing'] as Map? ?? {});
-      nr['domainStrategy'] = 'AsIs';
-      final nrules = List<dynamic>.from(nr['rules'] as List? ?? []);
-      // فقط بلاک STUN/TURN (جلوگیری از نشت IP)؛ بقیه‌ی مسیریابی همان پیش‌فرض پلاگین
-      if (!nrules.any((r) => r is Map && '${r['port']}'.contains('3478'))) {
-        nrules.insert(0, {'type': 'field', 'port': '3478,5349', 'outboundTag': 'block'});
-      }
-      nr['rules'] = nrules;
-      nb['routing'] = nr;
-      return jsonEncode(applyUserTuning(nb));
-    }
-    Map<String, dynamic>? base;
-    try {
-      final u = FlutterV2ray.parseFromURL(link);
-      base = jsonDecode(u.getFullConfiguration()) as Map<String, dynamic>;
-    } catch (_) {}
-    base ??= mobileBaseConfig();
-    final outs = List<dynamic>.from(base['outbounds'] as List? ?? []);
-    final i = outs.indexWhere((o) => o is Map && o['tag'] == 'proxy');
-    if (i >= 0) {
-      outs[i] = outbound;
-    } else {
-      outs.insert(0, outbound);
-    }
-    final upOut = parseUpstream(Store.upstreamProxyEnabled ? Store.upstreamProxy : '');
-    if (upOut != null) {
-      upOut['proxySettings'] = {'tag': 'proxy'};
-      outs.insert(0, upOut);
-    }
-    base['outbounds'] = outs;
-    if (dns.isNotEmpty) {
-      final old = base['dns'] is Map ? Map<String, dynamic>.from(base['dns'] as Map) : <String, dynamic>{};
-      old.addAll(dnsBlock(dns));
-      base['dns'] = old;
-    }
-    return jsonEncode(applyUserTuning(base));
-  }
+  static String lastFail = '';
+  static String lastError = '';
+  static String lastNote = '';
 
-  Future<bool> start(String link, String remark, Map<String, dynamic> outbound, {List<String> dns = const [], int profile = 0}) async {
+
+  Future<bool> start(String link, String remark, Map<String, dynamic>? outbound, {List<String> dns = const [], int profile = 0}) async {
+    lastFail = '';
+    lastError = '';
+    lastNote = '';
     final v2 = _v2;
-    if (v2 == null) return false;
-    if (!await v2.requestPermission()) return false;
-    // «تونل‌سازی جداگانه»: برنامه‌هایی که نباید از VPN رد شوند
-    final blocked = await AppTunnel.androidBlocked();
-    v2.startV2Ray(
-      remark: remark,
-      config: _config(link, outbound, dns, profile: profile),
-      proxyOnly: false,
-      blockedApps: blocked,
-      bypassSubnets: <String>[],
-      notificationDisconnectButtonName: 'قطع اتصال',
-    );
-    return true;
+    if (v2 == null) {
+      lastFail = 'init';
+      lastError = 'هسته‌ی Parham Ray مقداردهی نشد';
+      return false;
+    }
+
+    late final String conf;
+    late final String connectionRemark;
+    try {
+      if (DirectEngine.isLink(link)) {
+        conf = _directConfig();
+        connectionRemark = remark.trim().isEmpty ? 'Direct' : remark;
+      } else {
+        final parsed = _parhamConfig(link);
+        conf = parsed.config;
+        connectionRemark = parsed.remark;
+      }
+    } catch (e) {
+      lastFail = 'config';
+      lastError = 'پردازش کانفیگ با Parser Parham Ray انجام نشد: $e';
+      return false;
+    }
+
+    try {
+      if (!await v2.requestPermission()) {
+        lastFail = 'permission';
+        lastError = 'دسترسی VPN داده نشد';
+        return false;
+      }
+    } catch (e) {
+      lastFail = 'permission';
+      lastError = 'درخواست دسترسی VPN: $e';
+      return false;
+    }
+
+    try {
+      await v2.startV2Ray(
+        remark: connectionRemark,
+        config: hardenDns(conf),
+        blockedApps: null,
+        bypassSubnets: null,
+        proxyOnly: false,
+        notificationDisconnectButtonName: 'قطع اتصال',
+      );
+      return true;
+    } catch (e) {
+      lastFail = 'start';
+      lastError = 'راه‌اندازی هسته Parham Ray: $e';
+      return false;
+    }
   }
 
   /// نام بسته‌ی همین برنامه (برای مستثنا کردن خودش از VPN). اندروید: /proc/self/cmdline
@@ -130,9 +148,11 @@ class AndroidVpn {
       if (d.isNotEmpty && !out.contains(d)) out.add(d);
     }
 
+    if (_osLibDir.isNotEmpty) add(_osLibDir);
     final apks = <String>[];
     try {
-      for (final line in File('/proc/self/maps').readAsLinesSync()) {
+      final mapsTxt = utf8.decode(File('/proc/self/maps').readAsBytesSync(), allowMalformed: true);
+      for (final line in mapsTxt.split('\n')) {
         final i = line.indexOf('/');
         if (i < 0) continue;
         var path = line.substring(i).trim();
@@ -180,6 +200,13 @@ class AndroidVpn {
     return f.existsSync() ? f.path : null;
   }
 
+  static String? _lib(String n) {
+    final d = nativeLibDir;
+    if (d == null) return null;
+    final f = File('$d/$n');
+    return f.existsSync() ? f.path : null;
+  }
+
   /// پروفایل «زنجیره‌ی sing-box»: Xray (VPN اندروید) ← SOCKS محلی ← sing-box (Hysteria2 / TUIC / WireGuard).
   /// خود برنامه (و پروسه‌ی فرزند sing-box که UID یکسان دارد) از VPN مستثنا می‌شود تا ترافیک سرور
   /// دوباره داخل تونل نیفتد.
@@ -211,9 +238,9 @@ class AndroidVpn {
     if (!await v2.requestPermission()) return false;
     final me = packageName;
     final blocked = <String>{...await AppTunnel.androidBlocked(), if (me.isNotEmpty) me}.toList();
-    v2.startV2Ray(
+    await v2.startV2Ray(
       remark: remark,
-      config: chainConfig(socksPort, dns),
+      config: hardenDns(chainConfig(socksPort, dns)),
       proxyOnly: false,
       blockedApps: blocked,
       bypassSubnets: <String>[],
@@ -222,33 +249,40 @@ class AndroidVpn {
     return true;
   }
 
-  Future<void> stop() async {
-    _v2?.stopV2Ray();
-  }
-
-  // پینگ واقعی (Relay) به سبک V2rayNG: هسته‌ی v2ray کانفیگ را بالا می‌آورد و یک درخواست HTTP کامل
-  // (generate_204) از داخل آن می‌زند؛ بدون نیاز به دسترسی VPN و بدون قطع اتصال فعلی. -1 یعنی Timeout/شکست.
-  // نکته‌ی مهم: پلاگین flutter_v2ray تست‌ها را پشت‌سرهم (روی یک thread) اجرا می‌کند؛ پس این تابع باید فقط
-  // وقتی صدا زده شود که نوبتِ همین تست رسیده باشد (VpnService.relayPing این را با یک دروازه تضمین می‌کند)
-  // و Timeout از لحظه‌ی شروع واقعی تست حساب شود، نه از لحظه‌ی صف‌شدن. زمان‌سنج هسته‌ی libv2ray همان ۱۲ ثانیه‌ی V2rayNG است.
-  Future<int> delay(String link, Map<String, dynamic> outbound, {List<String> dns = const []}) async {
+  /// پینگ واقعی از داخل تونلِ بالا آمده (همان روش Parham Ray)؛ -1 یعنی شکست
+  Future<int> connectedDelay() async {
     final v2 = _v2;
     if (v2 == null) return -1;
-    // همان کانفیگی که برای اتصال ساخته می‌شود تست می‌شود تا «پینگ خوب» یعنی «اتصال خوب».
-    const urls = ['https://www.google.com/generate_204', 'http://cp.cloudflare.com/generate_204'];
-    final cfg = _config(link, outbound, dns, profile: 2);
-    final sw = Stopwatch()..start();
-    for (var i = 0; i < urls.length; i++) {
-      // آدرس پشتیبان فقط وقتی امتحان می‌شود که اولی «سریع» خطا داده باشد؛ اگر اولی تا Timeout طول کشید یعنی سرور جواب نمی‌دهد.
-      if (i > 0 && sw.elapsedMilliseconds > 2500) break;
-      try {
-        final d = await (v2 as dynamic)
-            .getServerDelay(config: cfg, url: urls[i])
-            .timeout(const Duration(seconds: 13), onTimeout: () => -1);
-        final ms = d is int ? d : int.tryParse('$d') ?? -1;
-        if (ms >= 1 && ms <= 12000) return ms;
-      } catch (_) {}
+    try {
+      return await v2.getConnectedServerDelay().timeout(const Duration(seconds: 6), onTimeout: () => -1);
+    } catch (_) {
+      return -1;
     }
-    return -1;
   }
+
+  Future<void> stop() async {
+    try {
+      await _v2?.stopV2Ray();
+    } catch (_) {}
+  }
+
+  // پینگ واقعی (Relay) به سبک Parham Ray: هسته‌ی v2ray کانفیگ را بالا می‌آورد و یک درخواست HTTP کامل
+  // (generate_204) از داخل آن می‌زند؛ بدون نیاز به دسترسی VPN و بدون قطع اتصال فعلی. -1 یعنی Timeout/شکست.
+  // نکته‌ی مهم: پلاگین flutter_v2ray_client تست‌ها را پشت‌سرهم (روی یک thread) اجرا می‌کند؛ پس این تابع باید فقط
+  // وقتی صدا زده شود که نوبتِ همین تست رسیده باشد (VpnService.relayPing این را با یک دروازه تضمین می‌کند)
+  // و Timeout از لحظه‌ی شروع واقعی تست حساب شود، نه از لحظه‌ی صف‌شدن. زمان‌سنج هسته‌ی libv2ray همان ۱۲ ثانیه‌ی V2rayNG است.
+  Future<int> delay(String link, Map<String, dynamic>? outbound, {List<String> dns = const []}) async {
+    final v2 = _v2;
+    if (v2 == null) return -1;
+    try {
+      final conf = DirectEngine.isLink(link) ? _directConfig() : _parhamConfig(link).config;
+      return await v2.getServerDelay(config: conf).timeout(
+        const Duration(seconds: 13),
+        onTimeout: () => -1,
+      );
+    } catch (_) {
+      return -1;
+    }
+  }
+
 }

@@ -83,9 +83,9 @@
 
 <div align="center">
 
-### Latest version: **v1.0.5**
+### Latest version: **v1.0.6**
 
-<a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/Download-APK%20for%20Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download APK for Android" height="42"></a>
+<a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/Download-APK%20for%20Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download APK for Android" height="42"></a>
 
 <br><br>
 
@@ -95,25 +95,25 @@
       <img src="https://cdn.simpleicons.org/android/3DDC84" alt="Android" height="64"><br>
       <b>Android</b><br>
       <sub>APK · arm64-v8a · 56.5 MB</sub><br><br>
-      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/APK-Download-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"></a>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/APK-Download-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"></a>
     </td>
     <td align="center" width="25%">
       <img src="https://skillicons.dev/icons?i=windows" alt="Windows" height="64"><br>
       <b>Windows</b><br>
       <sub>Setup x64 · 54.9 MB</sub><br><br>
-      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Windows-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows-Download-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows"></a>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Windows-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows-Download-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows"></a>
     </td>
     <td align="center" width="25%">
       <img src="https://skillicons.dev/icons?i=apple" alt="macOS" height="64"><br>
       <b>macOS</b><br>
       <sub>DMG · 123 MB</sub><br><br>
-      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-macOS.dmg"><img src="https://img.shields.io/badge/macOS-Download-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-macOS.dmg"><img src="https://img.shields.io/badge/macOS-Download-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
     </td>
     <td align="center" width="25%">
       <img src="https://skillicons.dev/icons?i=linux" alt="Linux" height="64"><br>
       <b>Linux</b><br>
       <sub>tar.gz · amd64 · 61.4 MB</sub><br><br>
-      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Linux-amd64.tar.gz"><img src="https://img.shields.io/badge/Linux-Download-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Download for Linux"></a>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Linux-amd64.tar.gz"><img src="https://img.shields.io/badge/Linux-Download-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Download for Linux"></a>
     </td>
   </tr>
 </table>
@@ -122,16 +122,16 @@
 
 <div dir="rtl">
 
-### فایل‌های دیگر نسخه‌ی v1.0.5
+### فایل‌های دیگر نسخه‌ی v1.0.6
 
 | پلتفرم | فایل | حجم | دانلود |
 | :-- | :-- | :-- | :-- |
-| 📱 Android | Universal APK — برای همه‌ی گوشی‌ها | 153 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Android-universal.apk) |
-| 📱 Android | armeabi-v7a APK — گوشی‌های قدیمی‌تر | 56.3 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Android-armeabi-v7a.apk) |
-| 📱 Android | x86_64 APK — شبیه‌ساز و دستگاه‌های x86 | 59.5 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Android-x86_64.apk) |
-| 🪟 Windows | نسخه‌ی ZIP بدون نصب | 64.3 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Windows-x64.zip) |
-| 🍎 macOS | نسخه‌ی tar.gz | 110 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-macOS.tar.gz) |
-| 🐧 Linux | نسخه‌ی tar.gz برای arm64 | 57.1 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.5/NEXORA-VPN-Linux-arm64.tar.gz) |
+| 📱 Android | Universal APK — برای همه‌ی گوشی‌ها | 153 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-universal.apk) |
+| 📱 Android | armeabi-v7a APK — گوشی‌های قدیمی‌تر | 56.3 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-armeabi-v7a.apk) |
+| 📱 Android | x86_64 APK — شبیه‌ساز و دستگاه‌های x86 | 59.5 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-x86_64.apk) |
+| 🪟 Windows | نسخه‌ی ZIP بدون نصب | 64.3 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Windows-x64.zip) |
+| 🍎 macOS | نسخه‌ی tar.gz | 110 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-macOS.tar.gz) |
+| 🐧 Linux | نسخه‌ی tar.gz برای arm64 | 57.1 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Linux-arm64.tar.gz) |
 
 > 💡 بیشتر گوشی‌های اندرویدی امروزی **arm64-v8a** هستند؛ اگر مطمئن نیستید، نسخه‌ی **Universal** را بگیرید.
 

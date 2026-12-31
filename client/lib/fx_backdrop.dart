@@ -5,7 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'store.dart';
 
 /// دو پالت آماده برای پس‌زمینه‌ی متحرک.
-enum FxStyle { firefox, home }
+enum FxStyle { violet, home }
 
 /// پس‌زمینه‌ی متحرک سبک After-Effects: شفق‌های نرم، ریبون‌های موج‌دار، ذره‌های
 /// درخشان، حلقه‌های مداری، پرتو اسکن و جرقه. همه با یک Ticker و یک CustomPainter
@@ -15,7 +15,7 @@ enum FxStyle { firefox, home }
 ///    روشن کرده، تیکر متوقف می‌شود و فقط یک فریم ثابت کشیده می‌شود.
 ///  - در حالت lite تعداد ذره‌ها و لایه‌ها کمتر و نرخ فریم ۲۴ است.
 class NexoraFxBackdrop extends StatefulWidget {
-  const NexoraFxBackdrop({super.key, this.style = FxStyle.firefox, this.accent, this.accent2});
+  const NexoraFxBackdrop({super.key, this.style = FxStyle.violet, this.accent, this.accent2});
   final FxStyle style;
   final Color? accent;
   final Color? accent2;
@@ -97,7 +97,7 @@ class _FxPainter extends CustomPainter {
     this.accent2,
   }) : super(repaint: time) {
     _palette = _buildPalette();
-    _embers = _makeEmbers(lite ? 20 : 46);
+    _embers = _makeEmbers(style == FxStyle.home ? (lite ? 26 : 62) : (lite ? 20 : 46));
   }
 
   final ValueNotifier<double> time;
@@ -112,17 +112,21 @@ class _FxPainter extends CustomPainter {
   final Paint _p = Paint();
 
   List<Color> _buildPalette() {
-    if (style == FxStyle.firefox) {
-      // رنگ‌های برند Firefox: نارنجی، سرخابی، بنفش، فیروزه‌ای
+    if (style == FxStyle.violet) {
+      // رنگ‌ها: نارنجی، سرخابی، بنفش، فیروزه‌ای
       return const [Color(0xFFFF7139), Color(0xFFE31587), Color(0xFF7A4DFF), Color(0xFF00DDFF)];
     }
-    final a = accent ?? const Color(0xFF3B82F6);
-    final b = accent2 ?? const Color(0xFF22D3EE);
-    return [a, b, const Color(0xFF7A4DFF), const Color(0xFF29E07F)];
+    // خانه: غالب سبز (زمرد، فیروزه‌ای، لیمویی) با یک رگه‌ی رنگ تم برای تنوع
+    return [
+      const Color(0xFF1FE08F),
+      const Color(0xFF2DD4BF),
+      accent2 ?? accent ?? const Color(0xFF22D3EE),
+      const Color(0xFFA3E635),
+    ];
   }
 
   List<_Ember> _makeEmbers(int n) {
-    final r = Random(style == FxStyle.firefox ? 21 : 33);
+    final r = Random(style == FxStyle.violet ? 21 : 33);
     return List<_Ember>.generate(
       n,
       (_) => _Ember(
@@ -149,14 +153,19 @@ class _FxPainter extends CustomPainter {
     _ribbons(canvas, w, h, t, k);
     if (!lite) _grid(canvas, w, h, t, k);
     _orbits(canvas, w, h, t, k);
-    if (style != FxStyle.home) _scan(canvas, w, h, t, k);
+    if (style == FxStyle.home) {
+      _embersLayer(canvas, w, h, t, k);
+      _sparks(canvas, w, h, t, k);
+    } else {
+      _scan(canvas, w, h, t, k);
+    }
   }
 
   // پایه: گرادیان تیره/روشن
   void _base(Canvas c, double w, double h, double k) {
     if (!dark) return;
-    final top = style == FxStyle.firefox ? const Color(0xFF0B0720) : const Color(0xFF050D24);
-    final bot = style == FxStyle.firefox ? const Color(0xFF14061C) : const Color(0xFF03071A);
+    final top = style == FxStyle.violet ? const Color(0xFF0B0720) : const Color(0xFF031510);
+    final bot = style == FxStyle.violet ? const Color(0xFF14061C) : const Color(0xFF020C0A);
     _p
       ..style = PaintingStyle.fill
       ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [top, bot])
@@ -172,6 +181,8 @@ class _FxPainter extends CustomPainter {
       [0.88 + 0.10 * cos(t * 0.19), 0.38 + 0.12 * sin(t * 0.23), 0.70, 1, 0.26],
       [0.35 + 0.20 * sin(t * 0.13 + 2), 0.82 + 0.07 * cos(t * 0.29), 0.85, 2, 0.24],
       if (!lite) [0.75 + 0.14 * sin(t * 0.11 + 1), 0.70 + 0.10 * cos(t * 0.15), 0.60, 3, 0.16],
+      if (style == FxStyle.home) [0.10 + 0.14 * cos(t * 0.15 + 3), 0.58 + 0.12 * sin(t * 0.18 + 1), 0.62, 1, 0.22],
+      if (style == FxStyle.home && !lite) [0.62 + 0.18 * sin(t * 0.09 + 4), 0.06 + 0.08 * cos(t * 0.21), 0.55, 0, 0.20],
     ];
     _p.style = PaintingStyle.fill;
     for (final d in defs) {
@@ -187,7 +198,7 @@ class _FxPainter extends CustomPainter {
 
   // ریبون‌های موج‌دار با ترکیب نوری (additive)
   void _ribbons(Canvas c, double w, double h, double t, double k) {
-    final count = lite ? 2 : 3;
+    final count = lite ? 2 : (style == FxStyle.home ? 4 : 3);
     for (var i = 0; i < count; i++) {
       final base = h * (0.30 + i * 0.17);
       final amp = 26.0 + i * 12;

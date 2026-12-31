@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'api.dart';
 import 'store.dart';
 import 'xray_config.dart';
+import 'vpn_service.dart';
 
 final RegExp _linkRe = RegExp(
   r'''(?<![A-Za-z0-9])(?:vless|vmess|trojan|ss|hysteria2|hy2|hysteria|hy|tuic|wireguard|wg|awg|amneziawg)://[^\s"'<>]+''',
@@ -483,7 +484,7 @@ Future<int> addLinks(List<String> links, {bool select = true}) async {
   for (final l in links) {
     final link = l.trim();
     final info = parseLink(link);
-    if (info.outbound == null) continue;
+    if (info.outbound == null && !(info.engine == 'xray' && VpnService.I.canNativeParse(link))) continue;
     if (Store.customConfigs.any((e) => '${e['link']}' == link)) continue;
     final host = _hostOf(info.outbound);
     final label = info.name.isNotEmpty ? info.name : '${info.protocol} ${host.isEmpty ? '' : host}'.trim();
@@ -851,7 +852,7 @@ class _ManualConfigDialogState extends State<ManualConfigDialog> {
   }
 }
 
-Future<void> importFromFileFlow(BuildContext context, {VoidCallback? onDone}) async {
+Future<int> importFromFileFlow(BuildContext context, {VoidCallback? onDone}) async {
   final messenger = ScaffoldMessenger.of(context);
   void say(String m) {
     messenger.hideCurrentSnackBar();
@@ -863,25 +864,27 @@ Future<void> importFromFileFlow(BuildContext context, {VoidCallback? onDone}) as
     links = await pickConfigFiles();
   } catch (_) {
     say('انتخاب فایل ممکن نشد');
-    return;
+    return 0;
   }
   if (links.isEmpty) {
     say('در فایل کانفیگ معتبری پیدا نشد');
-    return;
+    return 0;
   }
   final n = await addLinks(links);
-  say(n > 0 ? '$n کانفیگ از فایل اضافه شد' : 'کانفیگ‌ها قبلا اضافه شده‌اند یا معتبر نیستند');
+  say(n > 0 ? '$n کانفیگ از فایل اضافه شد • در حال اتصال…' : 'کانفیگ‌ها قبلا اضافه شده‌اند یا معتبر نیستند');
   onDone?.call();
+  return n;
 }
 
-Future<void> importManualFlow(BuildContext context, {VoidCallback? onDone}) async {
+Future<int> importManualFlow(BuildContext context, {VoidCallback? onDone}) async {
   final messenger = ScaffoldMessenger.of(context);
   final link = await showDialog<String>(context: context, builder: (_) => const ManualConfigDialog());
-  if (link == null) return;
+  if (link == null) return 0;
   final n = await addLinks([link]);
   messenger.hideCurrentSnackBar();
-  messenger.showSnackBar(SnackBar(content: Text(n > 0 ? 'کانفیگ اضافه و انتخاب شد' : 'این کانفیگ قبلا اضافه شده'), behavior: SnackBarBehavior.floating));
+  messenger.showSnackBar(SnackBar(content: Text(n > 0 ? 'کانفیگ اضافه شد • در حال اتصال…' : 'این کانفیگ قبلا اضافه شده'), behavior: SnackBarBehavior.floating));
   onDone?.call();
+  return n;
 }
 
 Future<String?> clipboardText() async {

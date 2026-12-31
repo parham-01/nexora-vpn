@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'direct_engine.dart';
 import 'singbox_config.dart';
 import 'store.dart';
 
@@ -45,14 +47,15 @@ Map<String, dynamic> _stream(Map<String, String> q, String host) {
     final alpn = q['alpn'] ?? '';
     s['tlsSettings'] = {
       'serverName': _first(q['sni'], hostHdr, host),
-      'fingerprint': _first(q['fp'], 'chrome'),
+      if (!Store.v2rayngCore || (q['fp'] ?? '').isNotEmpty) 'fingerprint': Store.v2rayngCore ? q['fp'] : _first(q['fp'], 'chrome'),
       if (alpn.isNotEmpty) 'alpn': alpn.split(','),
       if (q['allowInsecure'] == '1' || q['insecure'] == '1') 'allowInsecure': true,
+      if ((q['ech'] ?? '').isNotEmpty) 'echConfigList': q['ech'],
     };
   }
   if (sec == 'reality') {
     s['realitySettings'] = {
-      'serverName': q['sni'] ?? '',
+      'serverName': _first(q['sni'], hostHdr, host),
       'fingerprint': _first(q['fp'], 'chrome'),
       'publicKey': q['pbk'] ?? '',
       'shortId': q['sid'] ?? '',
@@ -62,6 +65,40 @@ Map<String, dynamic> _stream(Map<String, String> q, String host) {
   }
 
   switch (net) {
+    case 'tcp':
+      if (Store.v2rayngCore && (q['headerType'] ?? '') == 'http') {
+        List<String> parts(String v, String d) => (v.isEmpty ? d : v).split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+        s['tcpSettings'] = {
+          'header': {
+            'type': 'http',
+            'request': {
+              'version': '1.1',
+              'method': 'GET',
+              'path': parts(q['path'] ?? '', '/'),
+              'headers': {
+                'Host': parts(hostHdr, host),
+                'User-Agent': [
+                  'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/53.0.2785.143 Safari/537.36',
+                  'Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2 like Mac OS X) AppleWebKit/601.1 (KHTML, like Gecko) CriOS/53.0.2785.109 Mobile/14A456 Safari/601.1.46'
+                ],
+                'Accept-Encoding': ['gzip, deflate'],
+                'Connection': ['keep-alive'],
+                'Pragma': 'no-cache',
+              },
+            },
+          },
+        };
+      }
+      break;
+    case 'h2':
+    case 'http':
+      if (!Store.v2rayngCore) break;
+      s['network'] = 'h2';
+      s['httpSettings'] = {
+        'path': _first(q['path'], '/'),
+        if (hostHdr.isNotEmpty) 'host': hostHdr.split(',').map((e) => e.trim()).toList(),
+      };
+      break;
     case 'ws':
       s['wsSettings'] = {
         'path': _first(q['path'], '/'),
@@ -131,6 +168,9 @@ LinkInfo parseLink(String link) {
   final hashAt = l.indexOf('#');
   final frag = hashAt < 0 ? '' : _dec(l.substring(hashAt + 1));
   final noFrag = hashAt < 0 ? l : l.substring(0, hashAt);
+  if (scheme == 'direct') {
+    return LinkInfo('direct', 'tcp', {'tag': 'proxy', 'protocol': 'freedom', 'settings': {}}, name: frag.isEmpty ? 'Direct' : frag);
+  }
   final eng = singboxEngineOf(scheme);
   if (eng != 'xray') {
     final sb = parseSingboxLink(l);
@@ -143,7 +183,9 @@ LinkInfo parseLink(String link) {
       final net = '${m['net'] ?? 'tcp'}';
       final host = '${m['add']}';
       final path = '${m['path'] ?? ''}';
+      final insecure = '${m['allowInsecure'] ?? m['insecure'] ?? ''}';
       final q = <String, String>{
+        if (insecure == '1' || insecure == 'true') 'allowInsecure': '1',
         'type': net,
         'security': '${m['tls'] ?? ''}' == 'tls' ? 'tls' : 'none',
         'sni': '${m['sni'] ?? ''}',
@@ -248,7 +290,7 @@ LinkInfo parseLink(String link) {
             'vnext': [
               {
                 'address': u.host,
-                'port': u.port,
+                'port': u.port > 0 ? u.port : 443,
                 'users': [
                   {
                     'id': _dec(u.userInfo),
@@ -273,7 +315,7 @@ LinkInfo parseLink(String link) {
           'protocol': 'trojan',
           'settings': {
             'servers': [
-              {'address': u.host, 'port': u.port, 'password': _dec(u.userInfo)}
+              {'address': u.host, 'port': u.port > 0 ? u.port : 443, 'password': _dec(u.userInfo)}
             ]
           },
           'streamSettings': _stream({'security': 'tls', ...q}, u.host),
@@ -404,8 +446,8 @@ Map<String, dynamic> applySpeedTuning(Map<String, dynamic> cfg) {
   return cfg;
 }
 
-Map<String, dynamic> applyUserTuning(Map<String, dynamic> cfg) {
-  applySpeedTuning(cfg);
+Map<String, dynamic> applyUserTuning(Map<String, dynamic> cfg, {bool speed = true}) {
+  if (speed) applySpeedTuning(cfg);
   final outs = List<dynamic>.from(cfg['outbounds'] as List? ?? []);
   if (!outs.any((o) => o is Map && o['tag'] == 'block')) outs.add({'tag': 'block', 'protocol': 'blackhole', 'settings': {}});
   final rules = <Map<String, dynamic>>[];
@@ -460,7 +502,163 @@ Map<String, dynamic> applyUserTuning(Map<String, dynamic> cfg) {
   return cfg;
 }
 
-void applyFragment(Map<String, dynamic> out) {}
+bool _isIpStr(String s) => InternetAddress.tryParse(s) != null;
+
+const int kShield = 20;
+
+const List<String> kDialModes = ['oob.0', 'oob.0,0', 'ttl.10', 'Decoy222.auto.chatgpt.com', 'off'];
+
+const String _kCiphers = 'TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_RSA_WITH_AES_128_GCM_SHA256:TLS_RSA_WITH_AES_256_GCM_SHA384:TLS_RSA_WITH_AES_128_CBC_SHA:TLS_RSA_WITH_AES_256_CBC_SHA';
+
+Map<String, dynamic> _fragMask(String packets, List<String> lengths, String delay, String maxSplit) => {
+      'type': 'fragment',
+      'settings': {'packets': packets, 'lengths': lengths, 'delays': [delay], 'maxSplit': maxSplit},
+    };
+
+Map<String, dynamic> applyShield(Map<String, dynamic> cfg, {String? ip, String dialMode = 'off'}) {
+  enhanceXray(cfg, ip: ip);
+  final outs = List<dynamic>.from(cfg['outbounds'] as List? ?? const []);
+  final i = outs.indexWhere((o) => o is Map && o['tag'] == 'proxy');
+  if (i < 0) return cfg;
+  final out = Map<String, dynamic>.from(outs[i] as Map);
+  final st = Map<String, dynamic>.from(out['streamSettings'] as Map? ?? const {});
+  final net = '${st['network'] ?? 'tcp'}'.toLowerCase();
+  var h3 = false;
+  if ('${st['security'] ?? ''}'.toLowerCase() == 'tls') {
+    final t = Map<String, dynamic>.from(st['tlsSettings'] as Map? ?? const {});
+    final alpn = t['alpn'] is List ? (t['alpn'] as List).join(',') : '';
+    h3 = net == 'xhttp' && alpn == 'h3';
+    if (!h3) {
+      t['fingerprint'] = 'unsafe';
+      t['cipherSuites'] = _kCiphers;
+      t['curvePreferences'] = ['X25519MLKEM768', 'X25519'];
+      if (net == 'ws') t['alpn'] = ['http/1.1'];
+      st['tlsSettings'] = t;
+    }
+  }
+  final udp = h3 || const ['kcp', 'mkcp', 'quic', 'hysteria'].contains(net) || const ['hysteria', 'hysteria2', 'wireguard'].contains('${out['protocol']}');
+  final mask = Map<String, dynamic>.from(st['finalmask'] as Map? ?? const {});
+  if (udp) {
+    mask.putIfAbsent('udp', () => [
+          {
+            'type': 'noise',
+            'settings': {'reset': '28', 'noise': List.generate(24, (_) => {'rand': '1200-1230', 'delay': '10'})},
+          }
+        ]);
+  } else {
+    mask.putIfAbsent('tcp', () => [
+          _fragMask('tlshello', ['0', '104', '1'], '0', '0'),
+          _fragMask('1-1', ['114', '1'], '1', '11'),
+        ]);
+    if (dialMode != 'off' && dialMode.isNotEmpty) {
+      st['sockopt'] = {...(st['sockopt'] as Map? ?? const {}), 'dialMode': dialMode};
+    }
+  }
+  st['finalmask'] = mask;
+  out['streamSettings'] = st;
+  outs[i] = out;
+  cfg['outbounds'] = outs;
+  return cfg;
+}
+
+Map<String, dynamic> enhanceXray(Map<String, dynamic> cfg, {String? ip}) {
+  var host = '';
+  final outs = List<dynamic>.from(cfg['outbounds'] as List? ?? const []);
+  final i = outs.indexWhere((o) => o is Map && o['tag'] == 'proxy');
+  if (i >= 0) {
+    final out = Map<String, dynamic>.from(outs[i] as Map);
+    final st = Map<String, dynamic>.from(out['streamSettings'] as Map? ?? const {});
+    final net = '${st['network'] ?? 'tcp'}'.toLowerCase();
+    final sec = '${st['security'] ?? 'none'}'.toLowerCase();
+    final se = out['settings'];
+    if (se is Map) {
+      for (final k in const ['vnext', 'servers']) {
+        final l = se[k];
+        if (l is List && l.isNotEmpty && l.first is Map) {
+          host = '${(l.first as Map)['address'] ?? ''}';
+          break;
+        }
+      }
+    }
+    var hdr = '';
+    if (net == 'ws') {
+      final w = st['wsSettings'];
+      if (w is Map) hdr = '${(w['headers'] is Map ? (w['headers'] as Map)['Host'] : null) ?? w['host'] ?? ''}';
+    } else if (net == 'httpupgrade' || net == 'xhttp') {
+      final w = st['${net}Settings'];
+      if (w is Map) hdr = '${w['host'] ?? ''}';
+    }
+    final sni = (hdr.isNotEmpty && !_isIpStr(hdr)) ? hdr : (host.isNotEmpty && !_isIpStr(host) ? host : '');
+    if (sec == 'tls') {
+      final t = Map<String, dynamic>.from(st['tlsSettings'] as Map? ?? const {});
+      if ('${t['serverName'] ?? ''}'.isEmpty && sni.isNotEmpty) t['serverName'] = sni;
+      if ('${t['fingerprint'] ?? ''}'.isEmpty) t['fingerprint'] = 'chrome';
+      if (t['alpn'] == null && (net == 'ws' || net == 'httpupgrade')) t['alpn'] = ['http/1.1'];
+      st['tlsSettings'] = t;
+    } else if (sec == 'reality') {
+      final t = Map<String, dynamic>.from(st['realitySettings'] as Map? ?? const {});
+      if ('${t['serverName'] ?? ''}'.isEmpty && sni.isNotEmpty) t['serverName'] = sni;
+      if ('${t['fingerprint'] ?? ''}'.isEmpty) t['fingerprint'] = 'chrome';
+      st['realitySettings'] = t;
+    }
+    if (sec != 'none' && hdr.isEmpty && host.isNotEmpty && !_isIpStr(host)) {
+      if (net == 'ws') {
+        final w = Map<String, dynamic>.from(st['wsSettings'] as Map? ?? const {});
+        final h = Map<String, dynamic>.from(w['headers'] as Map? ?? const {});
+        if ('${h['Host'] ?? ''}'.isEmpty) h['Host'] = host;
+        w['headers'] = h;
+        st['wsSettings'] = w;
+      } else if (net == 'httpupgrade' || net == 'xhttp') {
+        final w = Map<String, dynamic>.from(st['${net}Settings'] as Map? ?? const {});
+        if ('${w['host'] ?? ''}'.isEmpty) w['host'] = host;
+        st['${net}Settings'] = w;
+      }
+    }
+    out['streamSettings'] = st;
+    outs[i] = out;
+  }
+  if (!outs.any((o) => o is Map && o['tag'] == 'block')) outs.add({'tag': 'block', 'protocol': 'blackhole', 'settings': {}});
+  cfg['outbounds'] = outs;
+
+  // sniffing
+  final ins = List<dynamic>.from(cfg['inbounds'] as List? ?? const []);
+  for (var k = 0; k < ins.length; k++) {
+    final n = ins[k];
+    if (n is Map && n['sniffing'] is Map) {
+      final m = Map<String, dynamic>.from(n);
+      m['sniffing'] = {'enabled': true, 'destOverride': ['http', 'tls', 'quic'], 'routeOnly': false};
+      ins[k] = m;
+    }
+  }
+  cfg['inbounds'] = ins;
+
+  // DNS + pre-resolve
+  final d = cfg['dns'] is Map ? Map<String, dynamic>.from(cfg['dns'] as Map) : <String, dynamic>{};
+  final sv = List<dynamic>.from(d['servers'] as List? ?? const []);
+  for (final x in const ['1.1.1.1', '8.8.8.8']) {
+    if (!sv.any((e) => '$e' == x)) sv.add(x);
+  }
+  d['servers'] = sv;
+  d['queryStrategy'] = 'UseIP';
+  if (host.isNotEmpty && !_isIpStr(host) && ip != null && ip.isNotEmpty && _isIpStr(ip)) {
+    final h = Map<String, dynamic>.from(d['hosts'] as Map? ?? const {});
+    h[host] = ip;
+    d['hosts'] = h;
+  }
+  cfg['dns'] = d;
+
+  // QUIC / STUN
+  final r = Map<String, dynamic>.from(cfg['routing'] as Map? ?? const {});
+  final rules = List<dynamic>.from(r['rules'] as List? ?? const []);
+  rules.insert(0, {'type': 'field', 'network': 'udp', 'port': '443', 'outboundTag': 'block'});
+  if (!rules.any((e) => e is Map && '${e['port']}'.contains('3478'))) {
+    rules.insert(0, {'type': 'field', 'port': '3478,5349', 'outboundTag': 'block'});
+  }
+  r['rules'] = rules;
+  cfg['routing'] = r;
+
+  return cfg;
+}
 
 Map<String, dynamic>? buildXrayConfig(
   String link, {
@@ -475,12 +673,14 @@ Map<String, dynamic>? buildXrayConfig(
 }) {
   final info = parseLink(link);
   if (info.outbound == null) return null;
+  final v2ng = Store.v2rayngCore;
+  Map<String, dynamic> sniff() => {'enabled': true, 'destOverride': ['http', 'tls']};
   final upOut = upstreamProxy != null && upstreamProxy.isNotEmpty ? parseUpstream(upstreamProxy) : null;
   if (upOut != null) upOut['proxySettings'] = {'tag': 'proxy'};
   final built = <String, dynamic>{
     'log': {'loglevel': 'warning'},
     'stats': {},
-    if (dns.isNotEmpty) 'dns': dnsBlock(dns),
+    if (dns.isNotEmpty) 'dns': dnsBlock(dns) else if (v2ng) 'dns': {'servers': ['1.1.1.1', '8.8.8.8']},
     'api': {
       'tag': 'api',
       'services': ['StatsService']
@@ -489,14 +689,15 @@ Map<String, dynamic>? buildXrayConfig(
       'system': {'statsOutboundUplink': true, 'statsOutboundDownlink': true}
     },
     'inbounds': [
-      {'tag': 'http-in', 'listen': '127.0.0.1', 'port': httpPort, 'protocol': 'http', 'settings': {}},
+      {'tag': 'http-in', 'listen': '127.0.0.1', 'port': httpPort, 'protocol': 'http', 'settings': {}, if (v2ng) 'sniffing': sniff()},
       if (socksPort > 0)
         {
           'tag': 'socks-in',
           'listen': '127.0.0.1',
           'port': socksPort,
           'protocol': 'socks',
-          'settings': {'auth': 'noauth', 'udp': true}
+          'settings': {'auth': 'noauth', 'udp': true},
+          if (v2ng) 'sniffing': sniff(),
         },
       {
         'tag': 'api',
@@ -512,14 +713,55 @@ Map<String, dynamic>? buildXrayConfig(
       {'tag': 'direct', 'protocol': 'freedom'},
     ],
     'routing': {
+      if (v2ng) 'domainStrategy': 'IPIfNonMatch',
       'rules': [
         {'type': 'field', 'inboundTag': ['api'], 'outboundTag': 'api'},
         if (upOut != null) {'type': 'field', 'network': 'tcp,udp', 'outboundTag': 'upstream-residential'},
       ]
     }
   };
-  return tune ? applyUserTuning(built) : built;
+  final shaped = info.protocol == 'direct' ? DirectEngine.shape(built) : built;
+  return (tune && !v2ng) ? applyUserTuning(shaped) : shaped;
 }
 final String _realityPathKey = utf8.decode(base64Decode('c3BpZGVyWA=='));
 final String _legacyPathKey = utf8.decode(base64Decode('c3B4'));
 
+
+String hardenDns(String json, {List<String> servers = const []}) {
+  try {
+    final c = Map<String, dynamic>.from(jsonDecode(json) as Map);
+    final outs = List<dynamic>.from(c['outbounds'] as List? ?? const []);
+    if (outs.isEmpty || outs.first is! Map) return json;
+    final first = Map<String, dynamic>.from(outs.first as Map);
+    if (const ['freedom', 'blackhole', 'dns'].contains('${first['protocol']}')) return json;
+    final tag = '${first['tag'] ?? 'proxy'}';
+    first['tag'] = tag;
+    outs[0] = first;
+    if (!outs.any((o) => o is Map && o['tag'] == 'dns-out')) outs.add({'tag': 'dns-out', 'protocol': 'dns'});
+    if (!outs.any((o) => o is Map && o['tag'] == 'block')) outs.add({'tag': 'block', 'protocol': 'blackhole'});
+    c['outbounds'] = outs;
+    c['dns'] = {
+      'tag': 'dns-in',
+      'queryStrategy': 'UseIPv4',
+      'servers': servers.isNotEmpty ? servers : ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
+    };
+    final r = Map<String, dynamic>.from(c['routing'] as Map? ?? const {});
+    r['rules'] = <dynamic>[
+      {'type': 'field', 'inboundTag': ['dns-in'], 'outboundTag': tag},
+      {'type': 'field', 'port': '53', 'outboundTag': 'dns-out'},
+      {'type': 'field', 'ip': ['::/0'], 'outboundTag': 'block'},
+      ...List<dynamic>.from(r['rules'] as List? ?? const []),
+    ];
+    c['routing'] = r;
+    c['inbounds'] = [
+      for (final i in (c['inbounds'] as List? ?? const []))
+        if (i is Map && (i['protocol'] == 'socks' || i['protocol'] == 'http'))
+          {...i, 'sniffing': {'enabled': true, 'destOverride': ['http', 'tls', 'quic'], 'routeOnly': false}}
+        else
+          i
+    ];
+    return jsonEncode(c);
+  } catch (_) {
+    return json;
+  }
+}

@@ -4,12 +4,12 @@ import 'dart:io';
 import 'dart:math';
 
 
-const String kSbUrl = String.fromEnvironment('SB_URL', defaultValue: 'https://wduhnvfezwckmyihxxpy.supabase.co');
+const String kSbUrl = String.fromEnvironment('SB_URL', defaultValue: 'https://ascgvowmdxnqmlcqhhlt.supabase.co');
 const int _onlineMs = 150000;
 
-const String kSqlVersion = 'beta29-logs';
+const String kSqlVersion = 'beta93-notices';
 const String kSetupSql = r'''
--- NEXORA-SQL-VERSION: beta29-logs
+-- NEXORA-SQL-VERSION: beta93-notices
 -- =====================================================================
 --  NEXORA / Parham VPN  —  Supabase SQL کامل (نسخه 3)
 --  Supabase › SQL Editor › New query › همه را بچسبان › Run
@@ -122,6 +122,11 @@ as $$
     ('users', 'config_id',           'text',        'S:'),
     ('users', 'open_session',        'text',        'S:'),
     ('users', 'last_closed_session', 'text',        'S:'),
+    ('users', 'live_up',             'bigint',      'N:0'),
+    ('users', 'live_down',           'bigint',      'N:0'),
+    ('users', 'live_seconds',        'bigint',      'N:0'),
+    ('users', 'user_name',           'text',        'S:'),
+    ('users', 'app_version',         'text',        'S:'),
     -- ---------------- events ----------------
     ('events', 't',         'timestamptz', 'X:now()'),
     ('events', 'type',      'text',        'S:'),
@@ -605,11 +610,21 @@ begin
 
   if v_type = 'connect' then
     if not (v_sess <> '' and v_open = v_sess) then
+      -- نشست قبلی اگر هرگز بسته نشده بود (برنامه کشته شد/اینترنت قطع شد)، آخرین مصرف لحظه‌ای‌اش به مجموع اضافه می‌شود
+      update public.users
+         set up = up + live_up,
+             down = down + live_down,
+             seconds = seconds + live_seconds,
+             last_closed_session = open_session
+       where id = v_dev and coalesce(open_session, '') <> '' and open_session <> v_sess
+         and (live_up > 0 or live_down > 0 or live_seconds > 0);
+      update public.connections set ended_at = now() where device_id = v_dev and ended_at is null;
       insert into public.events (type, device_id, protocol, transport, country)
       values ('connect', v_dev, v_proto, v_trans, v_ctry);
       update public.users
          set connections = connections + 1,
-             open_session = v_sess
+             open_session = v_sess,
+             live_up = 0, live_down = 0, live_seconds = 0, live_at = null
        where id = v_dev;
       insert into public.connections (device_id, session, config_id, protocol, transport, country)
       values (v_dev, v_sess, case when exists (select 1 from public.configs c where c.id::text = v_cfg) then v_cfg else '' end,
@@ -633,7 +648,8 @@ begin
              down = down + v_down,
              seconds = seconds + v_secs,
              last_closed_session = v_sess,
-             open_session = ''
+             open_session = '',
+             live_up = 0, live_down = 0, live_seconds = 0, live_at = null
        where id = v_dev;
       insert into public.events (type, device_id, up, down, seconds)
       values ('disconnect', v_dev, v_up, v_down, v_secs);
@@ -646,6 +662,57 @@ begin
 
   elsif v_type = 'ping' then
     update public.users set connected = true where id = v_dev;
+  end if;
+end;
+$$;
+
+-- ---------- 11-a2) مصرف لحظه‌ای هر کاربر (هر ۶۰ ثانیه از اپ کاربر) + نام و نسخه‌ی اپ ----------
+alter table public.users add column if not exists live_up      bigint      not null default 0;
+alter table public.users add column if not exists live_down    bigint      not null default 0;
+alter table public.users add column if not exists live_seconds bigint      not null default 0;
+alter table public.users add column if not exists live_at      timestamptz;
+alter table public.users add column if not exists user_name    text        not null default '';
+alter table public.users add column if not exists app_version  text        not null default '';
+
+create or replace function public.report_usage(
+  p_device  text,
+  p_session text   default '',
+  p_up      bigint default 0,
+  p_down    bigint default 0,
+  p_seconds bigint default 0,
+  p_name    text   default '',
+  p_version text   default ''
+) returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_dev  text   := lower(btrim(coalesce(p_device, '')));
+  v_sess text   := left(coalesce(p_session, ''), 64);
+  v_up   bigint := least(greatest(coalesce(p_up, 0), 0), 1000000000000000);
+  v_down bigint := least(greatest(coalesce(p_down, 0), 0), 1000000000000000);
+  v_secs bigint := least(greatest(coalesce(p_seconds, 0), 0), 1000000000);
+  v_name text   := left(btrim(coalesce(p_name, '')), 24);
+  v_ver  text   := left(btrim(coalesce(p_version, '')), 20);
+begin
+  if v_dev !~ '^[a-f0-9]{16,64}$' then
+    return;
+  end if;
+  update public.users
+     set last_seen    = now(),
+         connected    = true,
+         user_name    = case when v_name <> '' then v_name else user_name end,
+         app_version  = case when v_ver <> '' then v_ver else app_version end,
+         live_up      = case when v_sess <> '' and open_session = v_sess then v_up else live_up end,
+         live_down    = case when v_sess <> '' and open_session = v_sess then v_down else live_down end,
+         live_seconds = case when v_sess <> '' and open_session = v_sess then v_secs else live_seconds end,
+         live_at      = case when v_sess <> '' and open_session = v_sess then now() else live_at end
+   where id = v_dev;
+  if v_sess <> '' then
+    update public.connections
+       set up = v_up, down = v_down, seconds = v_secs
+     where device_id = v_dev and session = v_sess and ended_at is null;
   end if;
 end;
 $$;
@@ -947,6 +1014,8 @@ grant usage, select, update on all sequences in schema public to service_role;
 -- report_event: از اپ کاربر (anon) قابل صدا زدن است
 revoke all on function public.report_event(text, text, text, text, text, text, text, text, bigint, bigint, bigint) from public;
 grant execute on function public.report_event(text, text, text, text, text, text, text, text, bigint, bigint, bigint) to anon, authenticated, service_role;
+revoke all on function public.report_usage(text, text, bigint, bigint, bigint, text, text) from public;
+grant execute on function public.report_usage(text, text, bigint, bigint, bigint, text, text) to anon, authenticated, service_role;
 
 -- بکاپ / پاک‌سازی / سلامت: فقط service_role (اپ ادمین)
 revoke all on function public.create_backup(text) from public, anon, authenticated;
@@ -1314,6 +1383,33 @@ revoke all on function public.get_app_setting(text) from public;
 grant execute on function public.get_app_setting(text) to anon, authenticated, service_role;
 
 -- =====================================================================
+-- 13-b2) همگام‌سازی خودکار تنظیمات (اپ ادمین ← اپ کاربر، بی‌صدا)
+--        ادمین کلیدهایی با پیشوند sync. را داخل app_settings می‌نویسد؛
+--        اپ کاربر فقط از تابع get_public_settings می‌خواند (کلیدهای دیگر
+--        و توکن‌ها هرگز بیرون نمی‌آیند؛ فقط github_token برای آپدیت).
+-- =====================================================================
+drop function if exists public.get_public_settings();
+create or replace function public.get_public_settings()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'rev', coalesce((select (extract(epoch from max(updated_at)) * 1000)::bigint
+                       from public.app_settings
+                      where key like 'sync.%'), 0),
+    'values', coalesce((select jsonb_object_agg(case when key = 'github_token' then key else substr(key, 6) end, value)
+                          from public.app_settings
+                         where key like 'sync.%'), '{}'::jsonb)
+  );
+$$;
+
+revoke all on function public.get_public_settings() from public;
+grant execute on function public.get_public_settings() to anon, authenticated, service_role;
+
+-- =====================================================================
 -- 13-c) بکاپ ابری رمزنگاری‌شده (اکانت‌ها و تنظیمات؛ بعد از حذف اپ با کد بازیابی برمی‌گردد)
 --       سرور فقط متن رمزشده را نگه می‌دارد؛ کلید فقط پیش کاربر است.
 -- =====================================================================
@@ -1529,8 +1625,16 @@ alter table public.error_logs enable row level security;
 revoke all on public.error_logs from anon, authenticated;
 grant select, insert, update, delete on public.error_logs to service_role;
 
--- امضای قدیمی (۶ پارامتر) حذف می‌شود تا PostgREST بین دو نسخه گیر نکند
+-- beta73: لاگ دقیق موتور (Aether / Xray / sing-box ...) — موتور و مسیر استفاده‌شده، آخرین خروجی هسته، مدت اتصال
+alter table public.error_logs add column if not exists engine      text    not null default '';
+alter table public.error_logs add column if not exists core_log    text    not null default '';
+alter table public.error_logs add column if not exists duration_ms integer not null default 0;
+alter table public.error_logs add column if not exists ok          boolean not null default false;
+create index if not exists error_logs_engine_idx on public.error_logs (engine);
+
+-- امضاهای قدیمی حذف می‌شوند تا PostgREST بین چند نسخه گیر نکند
 drop function if exists public.report_error(text, text, text, text, text, text);
+drop function if exists public.report_error(text, text, text, text, text, text, text);
 create or replace function public.report_error(
   p_device   text,
   p_platform text default '',
@@ -1538,25 +1642,134 @@ create or replace function public.report_error(
   p_code     text default '',
   p_detail   text default '',
   p_config   text default '',
-  p_reason   text default ''
+  p_reason   text default '',
+  p_engine   text default '',
+  p_core     text default '',
+  p_ms       integer default 0
 ) returns void
 language plpgsql
 security definer
 set search_path = public
 as $fn$
 begin
-  insert into public.error_logs (device_id, platform, area, code, detail, config, reason)
+  insert into public.error_logs (device_id, platform, area, code, detail, config, reason, engine, core_log, duration_ms, ok)
   values (left(coalesce(p_device, ''), 64), left(coalesce(p_platform, ''), 20), left(coalesce(p_area, ''), 120),
           left(coalesce(p_code, ''), 60), left(coalesce(p_detail, ''), 6000), left(coalesce(p_config, ''), 300),
-          left(coalesce(p_reason, ''), 400));
+          left(coalesce(p_reason, ''), 400), left(coalesce(p_engine, ''), 120), left(coalesce(p_core, ''), 3000),
+          least(greatest(coalesce(p_ms, 0), 0), 3600000), coalesce(p_code, '') = 'ok');
   -- فقط ۳۰۰۰ لاگ آخر نگه داشته می‌شود
   delete from public.error_logs
    where id in (select id from public.error_logs order by id desc offset 3000);
 end
 $fn$;
-revoke all on function public.report_error(text, text, text, text, text, text, text) from public;
-grant execute on function public.report_error(text, text, text, text, text, text, text) to anon, authenticated, service_role;
+revoke all on function public.report_error(text, text, text, text, text, text, text, text, text, integer) from public;
+grant execute on function public.report_error(text, text, text, text, text, text, text, text, text, integer) to anon, authenticated, service_role;
 notify pgrst, 'reload schema';
+
+notify pgrst, 'reload schema';
+
+-- =====================================================================
+-- 13-z) beta83 — اصلاح همگام‌سازی کانفیگ‌ها / لاگ / تنظیمات (امن برای اجرای چندباره)
+--       علت‌های رایج «سرور در دسترس نیست»، «لاگ نمی‌آید» و «کانفیگ به‌روز نمی‌شود»:
+--       ستون جاافتاده در configs، دسترسی (GRANT) از دست رفته‌ی anon، policy پاک‌شده، تابع بدون اجازه.
+-- =====================================================================
+alter table public.configs add column if not exists name       text        not null default '';
+alter table public.configs add column if not exists link       text        not null default '';
+alter table public.configs add column if not exists protocol   text        not null default '';
+alter table public.configs add column if not exists transport  text        not null default '';
+alter table public.configs add column if not exists security   text        not null default '';
+alter table public.configs add column if not exists country    text        not null default '';
+alter table public.configs add column if not exists code       text        not null default '';
+alter table public.configs add column if not exists quota_gb   numeric     not null default 0;
+alter table public.configs add column if not exists expires    text        not null default '';
+alter table public.configs add column if not exists enabled    boolean     not null default true;
+alter table public.configs add column if not exists source     text        not null default 'manual';
+alter table public.configs add column if not exists created_at timestamptz not null default now();
+update public.configs set enabled = true where enabled is null;
+
+grant usage on schema public to anon, authenticated, service_role;
+alter table public.configs enable row level security;
+drop policy if exists "read active configs" on public.configs;
+create policy "read active configs" on public.configs for select to anon, authenticated using (enabled = true);
+grant select on public.configs to anon, authenticated;
+grant select, insert, update, delete on public.configs to service_role;
+
+-- جدول لاگ: ستون‌ها + دسترسی ادمین
+create table if not exists public.error_logs (
+  id        bigint generated by default as identity primary key,
+  t         timestamptz not null default now(),
+  device_id text not null default '',
+  platform  text not null default '',
+  area      text not null default '',
+  code      text not null default '',
+  detail    text not null default '',
+  config    text not null default ''
+);
+alter table public.error_logs add column if not exists reason      text    not null default '';
+alter table public.error_logs add column if not exists engine      text    not null default '';
+alter table public.error_logs add column if not exists core_log    text    not null default '';
+alter table public.error_logs add column if not exists duration_ms integer not null default 0;
+alter table public.error_logs add column if not exists ok          boolean not null default false;
+alter table public.error_logs enable row level security;
+drop policy if exists error_logs_service_all on public.error_logs;
+create policy error_logs_service_all on public.error_logs for all to service_role using (true) with check (true);
+revoke all on public.error_logs from anon, authenticated;
+grant select, insert, update, delete on public.error_logs to service_role;
+
+-- دسترسی اجرای توابعی که اپ کاربر با کلید anon صدا می‌زند
+grant execute on function public.get_public_configs() to anon, authenticated, service_role;
+grant execute on function public.get_public_cores() to anon, authenticated, service_role;
+grant execute on function public.get_public_settings() to anon, authenticated, service_role;
+grant execute on function public.report_error(text, text, text, text, text, text, text, text, text, integer) to anon, authenticated, service_role;
+grant execute on function public.report_event(text, text, text, text, text, text, text, text, bigint, bigint, bigint) to anon, authenticated, service_role;
+grant execute on function public.get_app_setting(text) to anon, authenticated, service_role;
+notify pgrst, 'reload schema';
+
+-- =====================================================================
+-- 13-e) اعلان‌ها (ادمین ← همه‌ی کاربران): عکس، فایل، دکمه، پلتفرم هدف، پاپ‌آپ
+--       جدول messages از قبل هست؛ فقط ستون‌های جدید و فضای ذخیره‌ی عکس/فایل (Storage)
+--       اضافه می‌شود. اپ کاربر با کلید anon فقط پیام‌های «فعال و منقضی‌نشده» را می‌خواند.
+-- =====================================================================
+alter table public.messages add column if not exists image_url    text    not null default '';
+alter table public.messages add column if not exists file_url     text    not null default '';
+alter table public.messages add column if not exists file_name    text    not null default '';
+alter table public.messages add column if not exists file_size    bigint  not null default 0;
+alter table public.messages add column if not exists button_label text    not null default '';
+alter table public.messages add column if not exists button_url   text    not null default '';
+alter table public.messages add column if not exists platform     text    not null default 'all';
+alter table public.messages add column if not exists popup        boolean not null default false;
+alter table public.messages add column if not exists version      text    not null default '';
+
+alter table public.messages drop constraint if exists messages_kind_ck;
+alter table public.messages add constraint messages_kind_ck
+  check (kind in ('info', 'warning', 'update', 'success')) not valid;
+
+grant select on public.messages to anon, authenticated;
+grant all on public.messages to service_role;
+do $do$
+begin
+  execute 'grant usage, select on sequence public.messages_id_seq to service_role';
+exception when others then
+  null; -- اگر نام sequence فرق داشت مهم نیست؛ service_role معمولاً به‌صورت پیش‌فرض دسترسی دارد
+end
+$do$;
+
+-- سطل عمومی (فقط خواندن عمومی؛ آپلود فقط با کلید ادمین) برای عکس و فایل اعلان‌ها
+do $do$
+begin
+  begin
+    insert into storage.buckets (id, name, public, file_size_limit)
+    values ('notices', 'notices', true, 52428800)
+    on conflict (id) do update set public = true, file_size_limit = 52428800;
+  exception when undefined_column then
+    insert into storage.buckets (id, name, public)
+    values ('notices', 'notices', true)
+    on conflict (id) do update set public = true;
+  end;
+exception when others then
+  raise notice 'Storage در این پروژه فعال نیست؛ آپلود فایل در اعلان‌ها کار نمی‌کند (لینک مستقیم کار می‌کند): %', sqlerrm;
+end
+$do$;
 
 notify pgrst, 'reload schema';
 
@@ -1566,7 +1779,7 @@ notify pgrst, 'reload schema';
 -- =====================================================================
 do $do$
 begin
-  execute $f$create or replace function public.nexora_sql_version() returns text language sql immutable as $b$select 'beta29-logs'::text$b$$f$;
+  execute $f$create or replace function public.nexora_sql_version() returns text language sql immutable as $b$select 'beta93-notices'::text$b$$f$;
   execute 'grant execute on function public.nexora_sql_version() to anon, authenticated, service_role';
 end
 $do$;
@@ -1761,6 +1974,9 @@ class Client {
               'detail': '${r['detail'] ?? ''}',
               'config': '${r['config'] ?? ''}',
               'reason': '${r['reason'] ?? ''}',
+              'engine': '${r['engine'] ?? ''}',
+              'core': '${r['core_log'] ?? ''}',
+              'ms': _n(r['duration_ms']),
             })
         .toList();
   }
@@ -1983,38 +2199,8 @@ class Client {
         'days': <Map<String, dynamic>>[],
       };
     }
-    final ff = <String, dynamic>{'available': false, 'total': 0, 'active': 0, 'inactive': 0, 'devices': 0, 'accounts': <Map<String, dynamic>>[]};
-    try {
-      final rows = await _all('firefox_accounts', 'device_id,acc_id,label,enabled,active,unlimited,used_bytes,limit_bytes,remaining_bytes,updated_at', order: 'updated_at.desc', maxPages: 5);
-      final list = <Map<String, dynamic>>[];
-      final devs = <String>{};
-      var activeN = 0;
-      for (final r in rows) {
-        final isActive = r['active'] == true;
-        if (isActive) activeN++;
-        devs.add('${r['device_id']}');
-        list.add({
-          'label': '${r['label'] ?? ''}',
-          'active': isActive,
-          'enabled': r['enabled'] != false,
-          'unlimited': r['unlimited'] == true,
-          'used': _n(r['used_bytes']),
-          'limit': _n(r['limit_bytes']),
-          'remaining': _n(r['remaining_bytes']),
-          'updated': _ms(r['updated_at']),
-        });
-      }
-      ff
-        ..['available'] = true
-        ..['total'] = rows.length
-        ..['active'] = activeN
-        ..['inactive'] = rows.length - activeN
-        ..['devices'] = devs.length
-        ..['accounts'] = list;
-    } catch (_) {}
     return {
       'today': today,
-      'firefox': ff,
       'totalUsers': users.length,
       'everConnected': everConnected,
       'newToday': today['fallback'] == true ? newToday : (today['newToday'] ?? newToday),
@@ -2034,6 +2220,16 @@ class Client {
       'configs': cfgs.length,
       'configsActive': cfgs.where((c) => c['enabled'] != false).length,
     };
+  }
+
+  /// ابتدا کانفیگ‌های تازه ثبت می‌شوند و بعد قدیمی‌ها حذف، تا در صورت خطا چیزی از دست نرود
+  Future<void> replaceProton(List<Map<String, dynamic>> rows) async {
+    final old = await _all('configs', 'id', filter: 'source=eq.proton');
+    await _rest('POST', 'configs', body: rows, extra: {'prefer': 'return=minimal'}, timeout: 90);
+    for (var i = 0; i < old.length; i += 100) {
+      final ids = old.skip(i).take(100).map((e) => '${e['id']}').join(',');
+      await _rest('DELETE', 'configs?id=in.($ids)', extra: {'prefer': 'return=minimal'});
+    }
   }
 
   Future<dynamic> _update(String id, Map<String, dynamic> b) async {
@@ -2402,6 +2598,137 @@ class Client {
         extra: {'prefer': 'resolution=merge-duplicates,return=minimal'});
   }
 
+  // ───────────── استخر کانفیگ GitHub ─────────────
+  Future<dynamic> poolRest(String method, String path, {Object? body, Map<String, String>? extra}) => _rest(method, path, body: body, extra: extra);
+  Future<int> poolCount(String filter) => _count('pool_candidates', filter);
+
+  // ───────────── اعلان‌ها (جدول messages؛ اپ کاربر می‌خواند) ─────────────
+  static const String _noticeSqlHint = 'اعلان‌ها هنوز در دیتابیس آماده نیست؛ در تب «دیتابیس» دکمه‌ی «کپی SQL» را بزن و در Supabase › SQL Editor اجرا کن (نسخه‌ی beta93-notices؛ داده‌ها پاک نمی‌شوند)';
+
+  Future<T> _noticeGuard<T>(Future<T> Function() f) async {
+    try {
+      return await f();
+    } catch (e) {
+      final t = '$e';
+      if (t.contains('PGRST204') || t.contains('PGRST205') || t.contains('42703') || t.contains('image_url') || t.contains('popup') || t.contains('ساختار جدول') || t.contains('جدول‌ها ساخته نشده')) {
+        throw Exception(_noticeSqlHint);
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listNotices() => _noticeGuard(() async {
+        final r = await _rest('GET', 'messages?select=*&order=pinned.desc,created_at.desc&limit=200');
+        return r is List ? [for (final e in r) if (e is Map) Map<String, dynamic>.from(e)] : <Map<String, dynamic>>[];
+      });
+
+  Future<void> addNotice(Map<String, dynamic> m) => _noticeGuard(() => _rest('POST', 'messages', body: m, extra: {'prefer': 'return=minimal'}));
+
+  Future<void> patchNotice(int id, Map<String, dynamic> m) => _noticeGuard(() => _rest('PATCH', 'messages?id=eq.$id', body: m, extra: {'prefer': 'return=minimal'}));
+
+  Future<void> deleteNotice(int id) => _noticeGuard(() => _rest('DELETE', 'messages?id=eq.$id', extra: {'prefer': 'return=minimal'}));
+
+  static String _mimeOf(String ext) {
+    switch (ext) {
+      case '.png':
+        return 'image/png';
+      case '.jpg':
+      case '.jpeg':
+        return 'image/jpeg';
+      case '.gif':
+        return 'image/gif';
+      case '.webp':
+        return 'image/webp';
+      case '.pdf':
+        return 'application/pdf';
+      case '.zip':
+        return 'application/zip';
+      case '.apk':
+        return 'application/vnd.android.package-archive';
+      case '.mp4':
+        return 'video/mp4';
+      case '.txt':
+        return 'text/plain';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+
+  /// عکس/فایل اعلان را داخل Supabase Storage (سطل عمومی notices) آپلود می‌کند و لینک عمومی برمی‌گرداند. سقف ۵۰ مگابایت.
+  Future<({String url, int size, String name})> uploadNoticeFile(String localPath) async {
+    if (!ready) throw Exception('اول از تب «دیتابیس» به Supabase وصل شو');
+    final f = File(localPath);
+    final size = await f.length();
+    if (size > 50 * 1024 * 1024) throw Exception('حجم فایل بیشتر از ۵۰ مگابایت است؛ لینک مستقیم بگذار');
+    final orig = localPath.split(RegExp(r'[\\/]')).last;
+    final dot = orig.lastIndexOf('.');
+    final ext = dot < 0 ? '' : orig.substring(dot).toLowerCase().replaceAll(RegExp(r'[^a-z0-9.]'), '');
+    final obj = '${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 30).toRadixString(36)}$ext';
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final r = await c.openUrl('POST', Uri.parse('$url/storage/v1/object/notices/$obj'));
+      r.headers.set('apikey', key);
+      if (key.startsWith('eyJ')) r.headers.set('authorization', 'Bearer $key');
+      r.headers.set('content-type', _mimeOf(ext));
+      r.headers.set('x-upsert', 'true');
+      r.contentLength = size;
+      await r.addStream(f.openRead());
+      final res = await r.close().timeout(const Duration(minutes: 6));
+      final text = await res.transform(utf8.decoder).join();
+      if (res.statusCode >= 400) {
+        if (text.contains('Bucket not found') || res.statusCode == 404) {
+          throw Exception('فضای ذخیره‌ی «notices» ساخته نشده؛ SQL جدید (beta93-notices) را در Supabase اجرا کن');
+        }
+        if (res.statusCode == 401 || res.statusCode == 403) throw Exception('کلید ادمین اجازه‌ی آپلود ندارد؛ کلید service_role (secret) بگذار');
+        if (res.statusCode == 413) throw Exception('فایل برای Supabase زیادی بزرگ است؛ لینک مستقیم بگذار');
+        throw Exception('آپلود ناموفق بود (کد ${res.statusCode}): ${text.length > 120 ? text.substring(0, 120) : text}');
+      }
+      return (url: '$url/storage/v1/object/public/notices/$obj', size: size, name: orig);
+    } on SocketException {
+      throw Exception('اتصال اینترنت یا آدرس پروژه مشکل دارد');
+    } on TimeoutException {
+      throw Exception('آپلود زمان زیادی برد؛ اینترنت را بررسی کن');
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  // ───────────── همگام‌سازی خودکار تنظیمات با اپ کاربر (کلیدهای sync.*) ─────────────
+  static const String syncPrefix = 'sync.';
+
+  /// همه‌ی تنظیمات همگام‌شده‌ی فعلی (بدون پیشوند sync.)
+  Future<Map<String, String>> getSyncSettings() async {
+    final r = await _all('app_settings', 'key,value', filter: 'key=like.sync.*', maxPages: 2);
+    return {for (final e in r) '${e['key']}'.substring(syncPrefix.length): '${e['value'] ?? ''}'};
+  }
+
+  /// مقدار خالی = حذف تنظیم (اپ کاربر به پیش‌فرض برمی‌گردد). فقط کلیدهای تغییرکرده فرستاده شوند.
+  Future<void> setSyncSettings(Map<String, String> changes) async {
+    final up = <Map<String, String>>[];
+    final now = DateTime.now().toUtc().toIso8601String();
+    for (final e in changes.entries) {
+      final k = e.key.trim();
+      if (!RegExp(r'^[A-Za-z0-9_.\-]{1,64}$').hasMatch(k)) throw Exception('نام کلید نامعتبر است: $k');
+      final v = e.value.trim();
+      if (v.isEmpty) {
+        await _rest('DELETE', 'app_settings?key=eq.$syncPrefix$k', extra: {'prefer': 'return=minimal'});
+      } else {
+        up.add({'key': '$syncPrefix$k', 'value': v, 'updated_at': now});
+      }
+    }
+    if (up.isNotEmpty) {
+      await _rest('POST', 'app_settings?on_conflict=key', body: up, extra: {'prefer': 'resolution=merge-duplicates,return=minimal'});
+    }
+  }
+
+  /// همان چیزی که اپ کاربر می‌بیند (تابع get_public_settings). اگر تابع ساخته نشده باشد خطای «کپی SQL» می‌دهد.
+  Future<Map<String, String>> publicSettingsPreview() async {
+    final r = await _rest('POST', 'rpc/get_public_settings', body: <String, dynamic>{});
+    final m = (r is Map ? r['values'] : null);
+    if (m is! Map) return {};
+    return {for (final e in m.entries) '${e.key}': '${e.value}'};
+  }
+
   static bool isSecretKey(String k) {
     k = k.trim();
     if (k.startsWith('sb_secret_')) return true;
@@ -2466,25 +2793,6 @@ class Client {
     }
     try {
       await _rest('DELETE', 'configs?id=eq.$tid', extra: {'prefer': 'return=minimal'});
-    } catch (_) {}
-    // تست جدول Firefox
-    const dev2 = 'f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2';
-    try {
-      await _rest('POST', 'rpc/report_firefox', body: {
-        'p_device': dev2,
-        'p_accounts': [
-          {'id': 'selftest', 'label': 't***@x.com', 'enabled': true, 'active': true, 'unlimited': false, 'used': 100, 'limit': 1000, 'remaining': 900}
-        ],
-      });
-      final r = await _rest('GET', 'firefox_accounts?device_id=eq.$dev2&select=acc_id') as List;
-      b.writeln(r.isEmpty ? '❌ اکانت تستی در جدول firefox_accounts ثبت نشد' : '✅ جدول firefox_accounts و تابع report_firefox کار می‌کند');
-      if (r.isEmpty) needSql = true;
-    } catch (e) {
-      b.writeln('❌ جدول Firefox: ${'$e'.replaceFirst('Exception: ', '')}');
-      needSql = true;
-    }
-    try {
-      await _rest('DELETE', 'firefox_accounts?device_id=eq.$dev2', extra: {'prefer': 'return=minimal'});
     } catch (_) {}
     if (needSql) {
       b.writeln('');

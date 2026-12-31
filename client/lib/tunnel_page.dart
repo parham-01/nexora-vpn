@@ -1,3 +1,4 @@
+import 'error_center.dart';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -105,7 +106,7 @@ class _TunnelPageState extends State<TunnelPage> {
       }
       await _load();
     } catch (e) {
-      if (mounted) snack(context, 'افزودن برنامه ممکن نشد: $e');
+      if (mounted) ErrorCenter.fail('تونل برنامه‌ها', 'app_tunnel_add_failed', msg: 'افزودن برنامه ممکن نشد', detail: '$e');
     }
   }
 

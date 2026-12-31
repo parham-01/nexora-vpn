@@ -26,7 +26,7 @@ manifest.write_text(m, encoding='utf-8')
 # ---- MainActivity ----
 main_activity = kotlin / 'MainActivity.kt'
 if not main_activity.exists():
-    raise SystemExit('MainActivity.kt not found (run prepare_firefox_android.py / prepare_updater_android.py first)')
+    raise SystemExit('MainActivity.kt not found (run prepare_android_base.py / prepare_updater_android.py first)')
 a = main_activity.read_text(encoding='utf-8')
 if 'AppsChannel.register' not in a:
     if 'super.configureFlutterEngine(flutterEngine)' not in a:

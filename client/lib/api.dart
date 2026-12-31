@@ -3,23 +3,104 @@ import 'sim_env.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/material.dart' show Color;
 import 'store.dart';
+import 'error_center.dart';
+import 'personal_tunnel.dart';
 
-const String _sbBuildUrl = String.fromEnvironment('SB_URL', defaultValue: 'https://wduhnvfezwckmyihxxpy.supabase.co');
-const String _sbBuildKey = String.fromEnvironment('SB_KEY', defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndkdWhudmZlendja215aWh4eHB5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU1OTMxNzYsImV4cCI6MjExMTE2OTE3Nn0.d8uiO2BMoXjc14AmmfvTBqk4MwP0WlWeEsqs8e3yfG0');
-String get sbUrl => _sbBuildUrl;
-String get sbKey => _sbBuildKey.trim();
+const String _sbDefaultUrl = 'https://ascgvowmdxnqmlcqhhlt.supabase.co';
+// کلید anon (عمومی) همین پروژه؛ مثل beta60 اگر موقع بیلد SB_KEY خالی بود، ثبت کاربر/لاگ/آمار از کار نیفتد
+const String _sbDefaultKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFzY2d2b3dtZHhucW1sY3FoaGx0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1MDA3OTIsImV4cCI6MjExMzA3Njc5Mn0.D6_fk_BgqMdQr1VbvtSm0V7qcnd45-hNmkcS5S16zW4';
+const String _sbBuildUrl = String.fromEnvironment('SB_URL', defaultValue: _sbDefaultUrl);
+const String _sbBuildKey = String.fromEnvironment('SB_KEY', defaultValue: '');
+String get sbUrl {
+  var u = _sbBuildUrl.trim().replaceAll(RegExp(r'''^["']+|["']+$'''), '').replaceAll(RegExp(r'/+$'), '');
+  u = u.replaceAll(RegExp(r'/rest/v1$'), '');
+  if (u.isEmpty) return _sbDefaultUrl;
+  if (!u.startsWith('http')) u = 'https://$u';
+  return u;
+}
+bool _isServiceJwt(String k) {
+  try {
+    final p = k.split('.');
+    if (p.length != 3) return false;
+    final m = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(p[1])))) as Map;
+    return '${m['role']}' == 'service_role';
+  } catch (_) {
+    return false;
+  }
+}
+String get sbKey {
+  final k = _sbBuildKey.trim().replaceAll(RegExp(r'''^["']+|["']+$'''), '').trim();
+  // کلید secret/service_role هرگز داخل اپ نباید باشد؛ در این حالت هم کلید anon پیش‌فرض استفاده می‌شود
+  if (k.isEmpty || k.startsWith('sb_secret_') || _isServiceJwt(k)) return _sbDefaultKey;
+  return k;
+}
 
 class Geo {
   final String ip, country, code;
-  Geo(this.ip, this.country, this.code);
+  // شهر/منطقه (از DB-IP) و کشور گزارش‌شده‌ی هر منبع؛ برای نمایش و اطمینان از درستی نتیجه
+  final String city, region, dbCode, cfCode;
+  Geo(this.ip, this.country, this.code, {this.city = '', this.region = '', this.dbCode = '', this.cfCode = ''});
+
+  /// هر دو منبع (DB-IP و Cloudflare) یک کشور را گفته‌اند.
+  bool get sourcesAgree => dbCode.isNotEmpty && dbCode == cfCode;
 
   String get flag {
     if (code.length != 2) return '🌐';
     final a = code.toUpperCase().codeUnits;
     return String.fromCharCodes([0x1F1E6 + a[0] - 65, 0x1F1E6 + a[1] - 65]);
   }
+}
+
+/// اطلاعات کامل آی‌پی کاربر (ترکیب چند سرویس موقعیت‌یاب) برای صفحه‌ی «آی‌پی من».
+class IpInfo {
+  final String ip, ipv4, ipv6, version;
+  final String country, code, continent, region, city, zip;
+  final double? lat, lon;
+  final String timezone, utcOffset, localTime;
+  final String isp, org, asn, asName, hostname;
+  final String callingCode, currency, languages;
+  final bool? proxy, hosting, mobile;
+  final String cfColo, cfWarp, cfHttp, cfTls;
+  final bool sourcesAgree;
+  const IpInfo({
+    this.ip = '',
+    this.ipv4 = '',
+    this.ipv6 = '',
+    this.version = '',
+    this.country = '',
+    this.code = '',
+    this.continent = '',
+    this.region = '',
+    this.city = '',
+    this.zip = '',
+    this.lat,
+    this.lon,
+    this.timezone = '',
+    this.utcOffset = '',
+    this.localTime = '',
+    this.isp = '',
+    this.org = '',
+    this.asn = '',
+    this.asName = '',
+    this.hostname = '',
+    this.callingCode = '',
+    this.currency = '',
+    this.languages = '',
+    this.proxy,
+    this.hosting,
+    this.mobile,
+    this.cfColo = '',
+    this.cfWarp = '',
+    this.cfHttp = '',
+    this.cfTls = '',
+    this.sourcesAgree = false,
+  });
+
+  String get flag => flagOf(code);
+  Geo toGeo() => Geo(ip, country, code.toUpperCase(), city: city, region: region);
 }
 
 String flagOf(String code) {
@@ -79,14 +160,14 @@ class IpQualityReport {
 
 // عنوان کانفیگ: نام یا لوکیشن (پرچم + کشور). آیپی/آدرس سرور هرگز نمایش داده نمی‌شود.
 String cfgTitle(Map<String, dynamic> c) {
-  final n = '${c['name'] ?? ''}'.trim();
-  final isIp = RegExp(r'^[\d.:\[\]a-fA-F]+$').hasMatch(n) && n.contains(RegExp(r'[.:]'));
-  if (n.isNotEmpty && !isIp) return n;
+  // کانفیگ عمومی GitHub: نام لوکیشن انگلیسی (یا Public) همان‌طور که نام‌گذاری شده
+  if ('${c['id']}'.startsWith('public-')) {
+    final nm = '${c['name'] ?? ''}'.trim();
+    if (nm.isNotEmpty) return '${flagOf('${c['code'] ?? ''}')} $nm';
+  }
   final co = '${c['country'] ?? ''}'.trim();
   if (co.isNotEmpty) return '${flagOf('${c['code'] ?? ''}')} $co';
-  final g = Store.geoCache[Api.hostOf('${c['link'] ?? ''}')];
-  if (g is List && g.length == 2 && '${g[0]}'.isNotEmpty) return '${flagOf('${g[1]}')} ${g[0]}';
-  return 'در حال تشخیص لوکیشن...';
+  return 'NEXORA';
 }
 
 class Api {
@@ -108,24 +189,53 @@ class Api {
     }
   }
 
-  static Future<dynamic> _sb(String method, String path, {Object? body, int timeout = 15, bool retry = true}) async {
-    if (sbKey.isEmpty) throw const HttpException('no key');
+  static int _sbMode = 0;
+
+  static bool _isStatusError(Object e) => e is HttpException && RegExp(r'^\d{3}').hasMatch(e.message);
+
+  static Future<dynamic> _sbOnce(String method, String path, Object? body, int timeout, int mode) async {
     final c = HttpClient();
     c.connectionTimeout = const Duration(seconds: 10);
     try {
-      final r = await c.openUrl(method, Uri.parse('$sbUrl/rest/v1/$path'));
+      final uri = Uri.parse('$sbUrl/rest/v1/$path');
+      if (mode == 1) {
+        final ip = await PersonalTunnel.resolve(uri.host);
+        if (ip == null) throw const SocketException('dns_failed');
+        final port = uri.hasPort ? uri.port : 443;
+        c.connectionFactory = (u, ph, pp) => Socket.startConnect(ip, port);
+      } else if (mode == 2) {
+        c.findProxy = (_) => 'PROXY 127.0.0.1:10809';
+      }
+      final r = await c.openUrl(method, uri);
       r.headers.set('apikey', sbKey);
       if (sbKey.startsWith('eyJ')) r.headers.set('authorization', 'Bearer $sbKey');
       r.headers.set('content-type', 'application/json');
       r.headers.set('accept', 'application/json');
       if (body != null) r.add(utf8.encode(jsonEncode(body)));
       final res = await r.close().timeout(Duration(seconds: timeout));
-      final text = await res.transform(utf8.decoder).join();
+      final text = await res.transform(utf8.decoder).join().timeout(Duration(seconds: timeout));
       if (res.statusCode >= 400) throw HttpException('${res.statusCode} $text');
       return text.isEmpty ? null : jsonDecode(text);
     } finally {
       c.close(force: true);
     }
+  }
+
+  static Future<dynamic> _sb(String method, String path, {Object? body, int timeout = 15, bool retry = true}) async {
+    if (sbKey.isEmpty) throw const HttpException('no key');
+    final order = <int>[_sbMode, for (final m in const [0, 1, 2]) if (m != _sbMode) m];
+    Object? last;
+    for (final m in order) {
+      try {
+        final r = await _sbOnce(method, path, body, timeout, m);
+        _sbMode = m;
+        return r;
+      } catch (e) {
+        if (_isStatusError(e)) rethrow;
+        last = e;
+      }
+    }
+    throw last ?? const HttpException('network');
   }
 
   static Map<String, dynamic> _cfg(Map e) => {
@@ -178,20 +288,36 @@ class Api {
   }
 
   static Future<List<Map<String, dynamic>>> _fetchServerConfigs({int timeout = 15}) async {
-    dynamic r;
-    try {
-      r = await _sb('GET', _cols, timeout: timeout);
-    } catch (e1) {
+    // سه راه به‌ترتیب: ۱) تابع get_public_configs (امن‌ترین؛ از RLS رد می‌شود) ۲) خواندن مستقیم جدول با همه‌ی ستون‌ها
+    // ۳) خواندن مستقیم با ستون‌های اصلی. اگر یکی به‌خاطر ستون/دسترسی خراب بود، بعدی جواب می‌دهد و لیست قفل نمی‌شود.
+    final tries = <Future<dynamic> Function()>[
+      () => _sb('POST', 'rpc/get_public_configs', body: <String, dynamic>{}, timeout: timeout),
+      () => _sb('GET', 'configs?select=*&enabled=eq.true&order=created_at.asc&limit=500', timeout: timeout),
+      () => _sb('GET', _cols, timeout: timeout),
+    ];
+    Object? firstErr;
+    Object? netErr;
+    for (final t in tries) {
       try {
-        r = await _sb('POST', 'rpc/get_public_configs', body: {}, timeout: timeout);
-      } catch (e2) {
-        lastSyncError = _short(e1);
-        rethrow;
+        final r = await t();
+        if (r is List) {
+          lastSyncError = '';
+          lastSyncKind = '';
+          return r.map((e) => _cfg(e as Map)).where((e) => !'${e['id']}'.startsWith('default-')).toList();
+        }
+      } catch (e) {
+        firstErr ??= e;
+        if (!_isStatusError(e)) netErr ??= e;
       }
     }
-    lastSyncError = '';
-    return (r as List).map((e) => _cfg(e as Map)).where((e) => !'${e['id']}'.startsWith('default-')).toList();
+    final e = netErr ?? firstErr ?? const HttpException('network');
+    lastSyncKind = _isStatusError(e) ? 'db' : 'net';
+    lastSyncError = _short(e);
+    throw e;
   }
+
+  /// db = سرور جواب داد ولی دسترسی/SQL مشکل دارد؛ net = اصلاً به سرور نرسید
+  static String lastSyncKind = '';
 
   // بررسی بی‌صدا و سریع؛ حذف/تغییر کانفیگ از اپ ادمین بلافاصله روی همه‌ی کاربران اعمال می‌شود
   static bool _polling = false;
@@ -201,6 +327,7 @@ class Api {
     final g = ++_cfgGen;
     try {
       final list = await _fetchServerConfigs(timeout: 8);
+      unawaited(flushLogs());
       if (g != _cfgGen) return;
       if (_sig(list) == _sig(Store.serverConfigs)) return;
       await Store.setConfigs(list);
@@ -224,6 +351,35 @@ class Api {
     return null;
   }
 
+  // ───────────── استخر کانفیگ GitHub: کاندیدهای تست ─────────────
+  static Future<List<Map<String, dynamic>>> poolNext(int limit) async {
+    try {
+      final r = await _sb('POST', 'rpc/pool_next', body: {'p_device': Store.deviceId, 'p_limit': limit}, timeout: 10);
+      if (r is List) return [for (final e in r) (e as Map).cast<String, dynamic>()];
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<void> poolReport(String id, int ms) async {
+    try {
+      await _sb('POST', 'rpc/pool_report', body: {'p_device': Store.deviceId, 'p_id': id, 'p_ms': ms}, timeout: 10);
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> poolRecheckNext(int limit) async {
+    try {
+      final r = await _sb('POST', 'rpc/pool_recheck_next', body: {'p_device': Store.deviceId, 'p_limit': limit}, timeout: 10);
+      if (r is List) return [for (final e in r) (e as Map).cast<String, dynamic>()];
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<void> poolRecheckReport(String id, int ms) async {
+    try {
+      await _sb('POST', 'rpc/pool_recheck_report', body: {'p_device': Store.deviceId, 'p_cfg': id, 'p_ms': ms}, timeout: 10);
+    } catch (_) {}
+  }
+
   static Future<bool> sync() async {
     unawaited(event({'type': 'hello'})); // کاربر حتی اگر خواندن کانفیگ‌ها شکست خورد ثبت شود
     final g = ++_cfgGen;
@@ -233,6 +389,7 @@ class Api {
       event({'type': 'hello'});
       await Store.setConfigs(list);
       if (list.isNotEmpty) unawaited(fillGeo());
+      unawaited(flushLogs());
       return true;
     } catch (e) {
       if (lastSyncError.isEmpty) lastSyncError = _short(e);
@@ -315,10 +472,48 @@ class Api {
   }
 
   /// ثبت بی‌صدای خطا برای لاگ پنل ادمین (به کاربر هیچ چیزی نشان داده نمی‌شود).
-  static Future<void> logError(String area, String code, {String detail = '', String config = '', String reason = ''}) async {
+  // لاگ‌هایی که به‌خاطر نبودن اینترنت/سرور فرستاده نشدند نگه داشته می‌شوند و با اولین ارتباط موفق ارسال می‌شوند
+  static final List<List<Map<String, dynamic>>> _pendingLogs = [];
+  static bool _flushingLogs = false;
+
+  static Future<bool> _sendLog(List<Map<String, dynamic>> tries) async {
+    for (var i = 0; i < tries.length; i++) {
+      try {
+        await _sb('POST', 'rpc/report_error', body: tries[i], timeout: 10);
+        return true;
+      } catch (e) {
+        if (!_isStatusError(e)) return false; // شبکه: بعداً دوباره
+      }
+    }
+    return false;
+  }
+
+  static Future<void> flushLogs() async {
+    if (_flushingLogs || _pendingLogs.isEmpty) return;
+    _flushingLogs = true;
+    try {
+      while (_pendingLogs.isNotEmpty) {
+        if (!await _sendLog(_pendingLogs.first)) break;
+        _pendingLogs.removeAt(0);
+      }
+    } finally {
+      _flushingLogs = false;
+    }
+  }
+
+  static Future<void> logError(String area, String code, {String detail = '', String config = '', String reason = '', String engine = '', String core = '', int ms = 0}) async {
     if (SimEnv.active) return;
-    var d = detail.trim();
-    if (d.length > 5800) d = d.substring(d.length - 5800);
+    // قالب یکسان و بخش‌بندی‌شده (خلاصه / دستگاه / شبکه / جزئیات / رویدادهای اخیر)؛ اگر خیلی بلند شد، سرِ گزارش (خلاصه) حفظ و ته جزئیات نگه داشته می‌شود
+    String d;
+    try {
+      d = ErrorCenter.compose(area: area, code: code, reason: reason, detail: detail, engine: engine);
+    } catch (_) {
+      d = detail.trim(); // پیش از آماده شدن تنظیمات برنامه
+    }
+    // ستون detail در SQL تا ۶۰۰۰ نویسه نگه می‌دارد؛ سرِ گزارش (خلاصه) و ته آن (جزئیات/رویدادها) حفظ می‌شود
+    if (d.length > 5900) d = '${d.substring(0, 1000)}\n…\n${d.substring(d.length - 4800)}';
+    var c = core.trim();
+    if (c.length > 3000) c = c.substring(c.length - 3000);
     final plat = '${Platform.operatingSystem} $kAppVersion';
     final base = <String, dynamic>{
       'p_device': Store.deviceId,
@@ -328,15 +523,18 @@ class Api {
       'p_detail': d,
       'p_config': config.length > 290 ? config.substring(0, 290) : config,
     };
-    for (var i = 0; i < 2; i++) {
-      try {
-        // نسخه‌ی جدید SQL ستون reason دارد؛ اگر هنوز اجرا نشده باشد، بدون آن دوباره تلاش می‌شود
-        await _sb('POST', 'rpc/report_error', body: i == 0 ? {...base, 'p_reason': reason} : base, timeout: 10);
-        return;
-      } catch (_) {
-        await Future.delayed(const Duration(seconds: 2));
-      }
+    // نسخه‌ی جدید SQL (beta73) ستون‌های موتور/خروجی هسته/مدت را دارد؛ اگر هنوز اجرا نشده باشد، نسخه‌های ساده‌تر امتحان می‌شود
+    final tries = <Map<String, dynamic>>[
+      {...base, 'p_reason': reason, 'p_engine': engine, 'p_core': c, 'p_ms': ms},
+      {...base, 'p_reason': reason},
+      base,
+    ];
+    if (await _sendLog(tries)) {
+      unawaited(flushLogs());
+      return;
     }
+    if (_pendingLogs.length >= 40) _pendingLogs.removeAt(0);
+    _pendingLogs.add(tries);
   }
 
   static Future<void> event(Map<String, dynamic> d) async {
@@ -359,13 +557,6 @@ class Api {
     }
   }
 
-  // گزارش آمار اکانت‌های Firefox برای پنل ادمین (ایمیل ماسک‌شده؛ بی‌صدا و بدون خطا)
-  static Future<void> reportFirefox(List<Map<String, dynamic>> accounts) async {
-    try {
-      await _sb('POST', 'rpc/report_firefox', body: {'p_device': Store.deviceId, 'p_accounts': accounts}, timeout: 10);
-    } catch (_) {}
-  }
-
   static Future<bool> saveBackup(String id, String blob) async {
     try {
       final r = await _sb('POST', 'rpc/save_user_backup', body: {'p_id': id, 'p_blob': blob, 'p_device': Store.deviceId}, timeout: 25);
@@ -380,12 +571,6 @@ class Api {
     return r is String ? r : null;
   }
 
-  static Future<void> forgetFirefox(String accId) async {
-    try {
-      await _sb('POST', 'rpc/forget_firefox', body: {'p_device': Store.deviceId, 'p_acc': accId}, timeout: 10);
-    } catch (_) {}
-  }
-
   // تنظیمات عمومی برنامه که از پنل ادمین ذخیره می‌شود (مثلاً github_token برای خواندن ریلیزها)
   static Future<String> appSetting(String key) async {
     try {
@@ -394,6 +579,64 @@ class Api {
     } catch (_) {
       return '';
     }
+  }
+
+  // همه‌ی تنظیمات همگام‌شده از اپ ادمین (RPC get_public_settings با کلید anon). null = خوانده نشد (SQL جدید اجرا نشده/اینترنت).
+  static Future<Map<String, String>?> publicSettings() async {
+    try {
+      final r = await _sb('POST', 'rpc/get_public_settings', body: <String, dynamic>{}, timeout: 8);
+      final v = r is Map ? r['values'] : null;
+      if (v is! Map) return null;
+      return {for (final e in v.entries) '${e.key}': '${e.value ?? ''}'};
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // اعلان‌های ادمین (جدول messages؛ فقط فعال و منقضی‌نشده‌ها با RLS). null = خوانده نشد.
+  static Future<List<Map<String, dynamic>>?> notices() async {
+    try {
+      final r = await _sb('GET', 'messages?select=*&order=pinned.desc,created_at.desc&limit=60', timeout: 10);
+      if (r is! List) return null;
+      return [for (final e in r) if (e is Map) Map<String, dynamic>.from(e)];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// دانلود بایت‌های یک عکس (https) با همان سه روش اتصال برنامه (مستقیم / DNS شخصی / پراکسی محلی)
+  static Future<Uint8List?> fetchBytes(String url, {int maxBytes = 8 * 1024 * 1024}) async {
+    if (!url.startsWith('https://')) return null;
+    for (final mode in const [0, 1, 2]) {
+      final c = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      try {
+        final uri = Uri.parse(url);
+        if (mode == 1) {
+          final ip = await PersonalTunnel.resolve(uri.host);
+          if (ip == null) continue;
+          c.connectionFactory = (u, ph, pp) => Socket.startConnect(ip, uri.hasPort ? uri.port : 443);
+        } else if (mode == 2) {
+          c.findProxy = (_) => 'PROXY 127.0.0.1:10809';
+        }
+        final r = await c.getUrl(uri);
+        r.headers.set('user-agent', 'NexoraVPN');
+        final res = await r.close().timeout(const Duration(seconds: 20));
+        if (res.statusCode != 200) {
+          await res.drain<void>();
+          continue;
+        }
+        final b = BytesBuilder(copy: false);
+        await for (final chunk in res.timeout(const Duration(seconds: 25))) {
+          b.add(chunk);
+          if (b.length > maxBytes) throw const FormatException('too_big');
+        }
+        return b.takeBytes();
+      } catch (_) {
+      } finally {
+        c.close(force: true);
+      }
+    }
+    return null;
   }
 
   // پینگ معتبر: بین ۱ تا ۱۲۰۰۰ میلی‌ثانیه (Timeout هسته‌ی V2rayNG ۱۲ ثانیه است). صفر یا منفی یعنی Timeout.
@@ -481,39 +724,36 @@ class Api {
     }
   }
 
-  /// تست «واقعی بودن» تونل: ۱) یک درخواست HTTPS کوچک (DNS + TLS از داخل تونل) ۲) دانلود چند ده KB.
-  /// فقط «تونل بالا آمد» کافی نیست؛ اگر درخواست کوچک رد شود ولی دانلود نه (MTU/قطع داده)، پروفایل بعدی امتحان می‌شود.
+  /// تست «واقعی بودن» تونل مثل V2rayNG: یک درخواست کوچک (generate_204) از داخل تونل کافی است.
+  /// قبلاً دانلود ۸۰KB هم اجباری بود و اگر سرور speed.cloudflare.com/google را نمی‌داد، تونلِ سالم هم «ناموفق» حساب می‌شد.
   static Future<({bool ok, int ms, String code, String detail})> tunnelCheck({String? proxy}) async {
+    // همه‌ی آدرس‌ها هم‌زمان؛ اولین جواب موفق برنده است (قبلاً پشت‌سرهم و تا ۲۰ ثانیه)
     final notes = <String>[];
-    var ms = -1;
-    for (final u in ['https://www.gstatic.com/generate_204', 'https://cp.cloudflare.com/generate_204']) {
-      final sw = Stopwatch()..start();
-      try {
-        await _fetchBytes(u, proxy: proxy, timeout: 5, maxBytes: 1024);
-        ms = max(1, sw.elapsedMilliseconds);
-        notes.add('HTTPS ${Uri.parse(u).host}: OK ${ms}ms');
-        break;
-      } catch (e) {
-        notes.add('HTTPS ${Uri.parse(u).host}: ${_errShort(e)}');
-      }
-    }
-    if (ms < 1) {
-      return (ok: false, ms: -1, code: 'no_internet', detail: 'اینترنت واقعی از تونل عبور نکرد (${notes.join(' | ')})');
-    }
-    for (final u in ['https://speed.cloudflare.com/__down?bytes=80000', 'https://www.google.com/']) {
-      final isSpeed = u.contains('speed.');
-      try {
-        final n = await _fetchBytes(u, proxy: proxy, timeout: 8, maxBytes: 80000);
-        if (n >= (isSpeed ? 40000 : 3000)) {
-          notes.add('دانلود ${Uri.parse(u).host}: ${n}B OK');
-          return (ok: true, ms: ms, code: '', detail: notes.join(' | '));
+    const urls = [
+      'https://www.gstatic.com/generate_204',
+      'https://cp.cloudflare.com/generate_204',
+      'http://connectivitycheck.gstatic.com/generate_204',
+      'https://www.google.com/generate_204',
+    ];
+    final done = Completer<({bool ok, int ms, String code, String detail})>();
+    var left = urls.length;
+    for (final u in urls) {
+      () async {
+        final sw = Stopwatch()..start();
+        try {
+          await _fetchBytes(u, proxy: proxy, timeout: 4, maxBytes: 1024);
+          final ms = max(1, sw.elapsedMilliseconds);
+          if (!done.isCompleted) done.complete((ok: true, ms: ms, code: '', detail: '${Uri.parse(u).host}: OK ${ms}ms'));
+        } catch (e) {
+          notes.add('${Uri.parse(u).host}: ${_errShort(e)}');
         }
-        notes.add('دانلود ${Uri.parse(u).host}: فقط ${n}B');
-      } catch (e) {
-        notes.add('دانلود ${Uri.parse(u).host}: ${_errShort(e)}');
-      }
+        left--;
+        if (left == 0 && !done.isCompleted) {
+          done.complete((ok: false, ms: -1, code: 'no_internet', detail: 'اینترنت واقعی از تونل عبور نکرد (${notes.join(' | ')})'));
+        }
+      }();
     }
-    return (ok: false, ms: ms, code: 'no_data', detail: 'درخواست کوچک جواب داد ولی دانلود/آپلود واقعی عبور نکرد (${notes.join(' | ')})');
+    return done.future;
   }
 
   static String hostOf(String link) {
@@ -538,7 +778,7 @@ class Api {
       final list = Store.configs.value;
       final need = [
         for (final c in list)
-          if ('${c['country'] ?? ''}'.isEmpty) c
+          if ('${c['country'] ?? ''}'.isEmpty && !Store.isPublic(c)) c
       ];
       if (need.isEmpty) return;
       final cache = Store.geoCache;
@@ -570,7 +810,7 @@ class Api {
         }
         if (Store.isCustom(c)) {
           if (ch) customChanged.add(x);
-        } else {
+        } else if (!Store.isPublic(c)) {
           if (ch) changed = true;
           out.add(x);
         }
@@ -632,8 +872,80 @@ class Api {
     'https://ipinfo.io/json',
   ];
 
-  // تشخیص کشور: چند سرویس به‌صورت پله‌ای و موازی (هر ۱.۲ ثانیه یک سرویس جدید)؛ اولین پاسخ معتبر برنده است.
-  static Future<Geo?> _geoOnce(String? proxy) {
+  static Future<T?> _safe<T>(Future<T?> f) async {
+    try {
+      return await f;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String> _getText(String url, {String? proxy, int timeout = 8}) async {
+    final c = HttpClient();
+    c.connectionTimeout = const Duration(seconds: 8);
+    if (proxy != null) c.findProxy = (_) => 'PROXY $proxy';
+    try {
+      final r = await c.getUrl(Uri.parse(url));
+      r.headers.set('cache-control', 'no-cache');
+      final res = await r.close().timeout(Duration(seconds: timeout));
+      final text = await res.transform(utf8.decoder).join();
+      if (res.statusCode >= 400) throw HttpException('${res.statusCode}');
+      return text;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  /// دریافت متن ساده (برای بررسی آی‌پی IPv4/IPv6 در تونل شخصی)
+  static Future<String> fetchText(String url, {String? proxy, int timeout = 6}) => _getText(url, proxy: proxy, timeout: timeout);
+
+  // DB-IP (همان داده‌ای که browserleaks نشان می‌دهد): آی‌پی، کشور، شهر، منطقه
+  static Future<Geo?> _dbip(String? proxy, int timeout) async {
+    final m = await _request('GET', 'https://api.db-ip.com/v2/free/self', proxy: proxy, timeout: timeout);
+    if (m is! Map) return null;
+    String t(Object? v) => '${v ?? ''}'.trim();
+    final cc = t(m['countryCode']).toUpperCase();
+    if (cc.length != 2 || cc == 'ZZ') return null;
+    return Geo(t(m['ipAddress']), t(m['countryName']), cc, city: t(m['city']), region: t(m['stateProv']), dbCode: cc);
+  }
+
+  // Cloudflare cdn-cgi/trace: خطوط ip= و loc=
+  static Future<List<String>?> _cfTrace(String? proxy, int timeout) async {
+    final txt = await _getText('https://www.cloudflare.com/cdn-cgi/trace', proxy: proxy, timeout: timeout);
+    var ip = '', loc = '';
+    for (final line in txt.split('\n')) {
+      final l = line.trim();
+      if (l.startsWith('ip=')) ip = l.substring(3).trim();
+      if (l.startsWith('loc=')) loc = l.substring(4).trim().toUpperCase();
+    }
+    if (loc.length != 2 || loc == 'XX' || loc == 'T1') return null;
+    return [ip, loc];
+  }
+
+  // روش اصلی (مثل Blackdey): DB-IP و Cloudflare هم‌زمان؛ اگر هر دو جواب دادند DB-IP برنده است و Cloudflare
+  // تأییدکننده/جایگزین. هیچ‌وقت کشور انتخابی کاربر به‌جای کشور واقعی خروجی گذاشته نمی‌شود.
+  static Future<Geo?> _exitCheck(String? proxy) async {
+    final r = await Future.wait<Object?>([_safe<Geo>(_dbip(proxy, 6)), _safe<List<String>>(_cfTrace(proxy, 6))]);
+    final db = r[0] as Geo?;
+    final cf = r[1] as List<String>?;
+    final dbCc = db?.code ?? '';
+    final cfCc = cf == null ? '' : cf[1];
+    final cc = dbCc.isNotEmpty ? dbCc : cfCc;
+    if (cc.length != 2) return null;
+    var ip = db?.ip ?? '';
+    if (ip.isEmpty && cf != null) ip = cf[0];
+    final name = (db?.country ?? '').isNotEmpty ? db!.country : cc;
+    return Geo(ip, name, cc, city: dbCc.isNotEmpty ? db!.city : '', region: dbCc.isNotEmpty ? db!.region : '', dbCode: dbCc, cfCode: cfCc);
+  }
+
+  static Future<Geo?> _geoOnce(String? proxy) async {
+    final g = await _exitCheck(proxy);
+    if (g != null) return g;
+    return _geoRace(proxy);
+  }
+
+  // پشتیبان: چند سرویس به‌صورت پله‌ای و موازی (هر ۱.۲ ثانیه یک سرویس جدید)؛ اولین پاسخ معتبر برنده است.
+  static Future<Geo?> _geoRace(String? proxy) {
     final done = Completer<Geo?>();
     var failed = 0;
     final timers = <Timer>[];
@@ -677,6 +989,143 @@ class Api {
       await Future.delayed(Duration(milliseconds: 700 * (i + 1)));
     }
     return null;
+  }
+
+  /// اطلاعات کامل آی‌پی فعلی: چند سرویس هم‌زمان پرسیده می‌شود و فیلدهای خالی از سرویس بعدی پر می‌شود.
+  /// [proxy] فقط برای دسکتاپ وقتی VPN وصل است (تا آی‌پی خروجی تونل دیده شود).
+  static Future<IpInfo?> ipDetails({String? proxy}) async {
+    String t(Object? v) => v == null ? '' : '$v'.trim();
+    String first(List<String> l) {
+      for (final x in l) {
+        if (x.isNotEmpty && x != 'null') return x;
+      }
+      return '';
+    }
+
+    Map? asMap(Object? v) => v is Map ? v : null;
+    final r = await Future.wait<Object?>([
+      _safe<Geo>(_exitCheck(proxy)),
+      _safe<dynamic>(_request('GET', 'https://ipwho.is/', proxy: proxy, timeout: 9)),
+      _safe<dynamic>(_request(
+          'GET',
+          'http://ip-api.com/json/?fields=status,message,continent,country,countryCode,regionName,city,zip,lat,lon,timezone,offset,currency,isp,org,as,asname,reverse,mobile,proxy,hosting,query',
+          proxy: proxy,
+          timeout: 9)),
+      _safe<dynamic>(_request('GET', 'https://ipapi.co/json/', proxy: proxy, timeout: 9)),
+      _safe<String>(_getText('https://www.cloudflare.com/cdn-cgi/trace', proxy: proxy, timeout: 7)),
+      _safe<dynamic>(_request('GET', 'https://api.ipify.org?format=json', proxy: proxy, timeout: 7)),
+      _safe<dynamic>(_request('GET', 'https://api6.ipify.org?format=json', proxy: proxy, timeout: 6)),
+    ]);
+    final geo = r[0] as Geo?;
+    final Map w = asMap(r[1]) ?? const {};
+    final wOk = w.isNotEmpty && w['success'] != false;
+    final Map a = asMap(r[2]) ?? const {};
+    final aOk = t(a['status']) == 'success';
+    final Map c = asMap(r[3]) ?? const {};
+    final cOk = c.isNotEmpty && c['error'] != true;
+    final trace = <String, String>{};
+    final traceTxt = r[4];
+    if (traceTxt is String) {
+      for (final line in traceTxt.split('\n')) {
+        final i = line.indexOf('=');
+        if (i > 0) trace[line.substring(0, i).trim()] = line.substring(i + 1).trim();
+      }
+    }
+    final v4raw = t(asMap(r[5])?['ip']);
+    final v6raw = t(asMap(r[6])?['ip']);
+
+    final wConn = wOk ? asMap(w['connection']) : null;
+    final wTz = wOk ? asMap(w['timezone']) : null;
+
+    final main = first([
+      geo?.ip ?? '',
+      wOk ? t(w['ip']) : '',
+      aOk ? t(a['query']) : '',
+      cOk ? t(c['ip']) : '',
+      trace['ip'] ?? '',
+      v4raw,
+      v6raw,
+    ]);
+    var code = first([
+      geo?.code ?? '',
+      wOk ? t(w['country_code']) : '',
+      aOk ? t(a['countryCode']) : '',
+      cOk ? t(c['country_code']) : '',
+      trace['loc'] ?? '',
+    ]).toUpperCase();
+    if (code.length != 2) code = '';
+    if (main.isEmpty && code.isEmpty) return null;
+
+    final ipv4 = v4raw.contains('.') ? v4raw : (main.contains('.') && !main.contains(':') ? main : '');
+    final ipv6 = v6raw.contains(':') ? v6raw : (main.contains(':') ? main : '');
+
+    double? num2(Object? v) => v == null ? null : double.tryParse('$v');
+    final lat = num2(wOk ? w['latitude'] : null) ?? num2(aOk ? a['lat'] : null) ?? num2(cOk ? c['latitude'] : null);
+    final lon = num2(wOk ? w['longitude'] : null) ?? num2(aOk ? a['lon'] : null) ?? num2(cOk ? c['longitude'] : null);
+
+    var utc = first([wTz == null ? '' : t(wTz['utc']), cOk ? t(c['utc_offset']) : '']);
+    if (utc.length == 5 && (utc.startsWith('+') || utc.startsWith('-')) && !utc.contains(':')) {
+      utc = '${utc.substring(0, 3)}:${utc.substring(3)}';
+    }
+    if (utc.isEmpty && aOk && a['offset'] is num) {
+      final sec = (a['offset'] as num).toInt();
+      final sign = sec < 0 ? '-' : '+';
+      final h = (sec.abs() ~/ 3600).toString().padLeft(2, '0');
+      final m = ((sec.abs() % 3600) ~/ 60).toString().padLeft(2, '0');
+      utc = '$sign$h:$m';
+    }
+    var local = '';
+    final ct = wTz == null ? '' : t(wTz['current_time']);
+    final mt = RegExp(r'(\d{4}-\d\d-\d\d)T(\d\d:\d\d)').firstMatch(ct);
+    if (mt != null) local = '${mt.group(1)}  ${mt.group(2)}';
+
+    var asn = first([wConn == null ? '' : t(wConn['asn']), cOk ? t(c['asn']) : '']);
+    if (asn.isEmpty && aOk) {
+      final m = RegExp(r'^(AS\d+)').firstMatch(t(a['as']));
+      if (m != null) asn = m.group(1)!;
+    }
+    if (asn.isNotEmpty && !asn.toUpperCase().startsWith('AS')) asn = 'AS$asn';
+
+    final name = first([
+      geo?.country ?? '',
+      wOk ? t(w['country']) : '',
+      aOk ? t(a['country']) : '',
+      cOk ? t(c['country_name']) : '',
+    ]);
+
+    return IpInfo(
+      ip: main,
+      ipv4: ipv4,
+      ipv6: ipv6,
+      version: main.contains(':') ? 'IPv6' : (main.isEmpty ? '' : 'IPv4'),
+      country: name,
+      code: code,
+      continent: first([wOk ? t(w['continent']) : '', aOk ? t(a['continent']) : '']),
+      region: first([geo?.region ?? '', wOk ? t(w['region']) : '', aOk ? t(a['regionName']) : '', cOk ? t(c['region']) : '']),
+      city: first([geo?.city ?? '', wOk ? t(w['city']) : '', aOk ? t(a['city']) : '', cOk ? t(c['city']) : '']),
+      zip: first([wOk ? t(w['postal']) : '', aOk ? t(a['zip']) : '', cOk ? t(c['postal']) : '']),
+      lat: lat,
+      lon: lon,
+      timezone: first([wTz == null ? '' : t(wTz['id']), aOk ? t(a['timezone']) : '', cOk ? t(c['timezone']) : '']),
+      utcOffset: utc,
+      localTime: local,
+      isp: first([wConn == null ? '' : t(wConn['isp']), aOk ? t(a['isp']) : '', cOk ? t(c['org']) : '']),
+      org: first([wConn == null ? '' : t(wConn['org']), aOk ? t(a['org']) : '', cOk ? t(c['org']) : '']),
+      asn: asn,
+      asName: first([aOk ? t(a['asname']) : '', wConn == null ? '' : t(wConn['org'])]),
+      hostname: aOk ? t(a['reverse']) : '',
+      callingCode: first([wOk ? t(w['calling_code']) : '', cOk ? t(c['country_calling_code']).replaceFirst('+', '') : '']),
+      currency: first([aOk ? t(a['currency']) : '', cOk ? t(c['currency']) : '']),
+      languages: cOk ? t(c['languages']) : '',
+      proxy: aOk && a['proxy'] is bool ? a['proxy'] as bool : null,
+      hosting: aOk && a['hosting'] is bool ? a['hosting'] as bool : null,
+      mobile: aOk && a['mobile'] is bool ? a['mobile'] as bool : null,
+      cfColo: trace['colo'] ?? '',
+      cfWarp: trace['warp'] ?? '',
+      cfHttp: trace['http'] ?? '',
+      cfTls: trace['tls'] ?? '',
+      sourcesAgree: geo?.sourcesAgree ?? false,
+    );
   }
 
   /// استعلام نمره ریسک، اصالت آی‌پی (خانگی/دیتاسنتر)، ASN و تطابق منطقه زمانی ویژه آمازون و جمینای

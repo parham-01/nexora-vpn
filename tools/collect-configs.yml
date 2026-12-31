@@ -1,0 +1,30 @@
+# NEXORA: جمع‌آوری کانفیگ از تاپیک‌های GitHub هر ۳ ساعت (توسط اپ ادمین ساخته می‌شود)
+name: Collect configs
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: collect-configs
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Collect and ingest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SB_URL: ${{ vars.SB_URL }}
+          SB_ANON: ${{ vars.SB_ANON }}
+          POOL_SECRET: ${{ vars.POOL_SECRET }}
+          POOL_TOPICS: ${{ vars.POOL_TOPICS }}
+          POOL_MAX: ${{ vars.POOL_MAX }}
+          POOL_SOURCES: ${{ vars.POOL_SOURCES }}
+        run: python3 tools/collect_configs.py

@@ -141,16 +141,12 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
         await v.disconnect();
         return;
       }
-      try {
-        await FirefoxService.I.refresh();
-        if (FirefoxService.I.isOn) await FirefoxService.I.disconnect();
-      } catch (_) {}
       if (!mounted) return;
       final r = await ConnectGlobe.run(context, v.connect, _errText);
       if (!mounted) return;
       if (r != null) {
         _logConnFail('دسکتاپ / دکمه‌ی اتصال', r);
-        snack(context, _errText(r));
+        nxNotifyConnectFail(r);
       } else {
         _logConnOk('دسکتاپ / دکمه‌ی اتصال');
       }
@@ -235,12 +231,16 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
   }
 
   Widget _pingChip(P p) {
-    return ValueListenableBuilder<int>(
-      valueListenable: VpnService.I.pingCacheRev,
-      builder: (context, _, __) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([VpnService.I.pingCacheRev, VpnService.I.connectedMs, VpnService.I.status]),
+      builder: (context, _) {
         final cache = VpnService.I.pingCache;
+        final connected = VpnService.I.status.value.phase == Phase.on;
         int? ms;
-        if (Store.serverId.isNotEmpty) {
+        if (connected) {
+          // وقتی وصل هستیم فقط پینگ واقعی همین اتصال (از داخل تونل) نشان داده می‌شود؛ با لمس دوباره سنجیده می‌شود
+          ms = VpnService.I.connectedMs.value;
+        } else if (Store.serverId.isNotEmpty) {
           ms = cache[Store.serverId];
         } else {
           for (final v in cache.values) {
@@ -249,16 +249,23 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
         }
         final ok = ms != null && Api.validPing(ms);
         final col = !ok ? p.sub : (ms! < 300 ? const Color(0xFF29E07F) : (ms < 800 ? Colors.amber : Colors.orange));
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(color: col.withOpacity(0.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: col.withOpacity(0.5))),
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.speed_rounded, size: 15, color: col),
-              const SizedBox(width: 6),
-              Text(ok ? 'PING $ms ms' : 'PING —', style: TextStyle(color: col, fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1)),
-            ]),
+        final measuring = connected && VpnService.I.connectedMs.value == 0;
+        return GestureDetector(
+          onTap: connected ? () => VpnService.I.measureConnected(silent: true) : null,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(color: col.withOpacity(0.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: col.withOpacity(0.5))),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.speed_rounded, size: 15, color: col),
+                const SizedBox(width: 6),
+                if (measuring)
+                  SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: col))
+                else
+                  Text(ok ? 'PING $ms ms' : 'PING —', style: TextStyle(color: col, fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1)),
+              ]),
+            ),
           ),
         );
       },
@@ -266,94 +273,22 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
   }
 
   Widget _hero(P p, VpnStatus s) {
-    final on = s.phase == Phase.on;
-    final connecting = s.phase == Phase.connecting;
-    const green = Color(0xFF29E07F);
-    final t = _osTheme;
-    final col = on && VpnService.I.health.value == 2 ? const Color(0xFFFF5A5F) : on ? green : (connecting ? Colors.amber : t.c1);
-    final col2 = on ? const Color(0xFF7CFFC4) : (connecting ? Colors.orangeAccent : t.c2);
-    final cfg = Store.config.value;
-    final server = Store.serverId.isEmpty ? 'خودکار • کمترین پینگ' : (cfg == null ? 'سرور انتخاب‌شده' : cfgTitle(cfg));
     return Container(
-      height: 410,
+      padding: const EdgeInsets.fromLTRB(22, 14, 22, 20),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(30),
-        gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft, colors: [col.withOpacity(0.22), p.card.withOpacity(0.96), col2.withOpacity(0.12)]),
-        border: Border.all(color: col.withOpacity(0.65), width: 1.4),
-        boxShadow: [BoxShadow(color: col.withOpacity(on ? 0.32 : 0.14), blurRadius: 56, spreadRadius: 1)],
+        borderRadius: BorderRadius.circular(28),
+        color: const Color(0x66071235),
+        border: Border.all(color: kNxPanelEdge.withOpacity(0.5)),
       ),
       child: Stack(children: [
-        Positioned(
-          top: 16,
-          right: 18,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(colors: [t.c1.withOpacity(0.35), t.c2.withOpacity(0.2)]),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: t.c2.withOpacity(0.5)),
-            ),
-            child: Directionality(
-              textDirection: TextDirection.ltr,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(t.icon, size: 15, color: Colors.white),
-                const SizedBox(width: 6),
-                Text(t.tag, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 1.4)),
-              ]),
-            ),
-          ),
-        ),
-        Positioned(top: 16, left: 18, child: _pingChip(p)),
-        Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          const SizedBox(height: 22),
-          GestureDetector(
-            onTap: _toggle,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: SizedBox(
-                width: 248,
-                height: 248,
-                child: Stack(alignment: Alignment.center, children: [
-                  AnimatedBuilder(
-                    animation: _fx,
-                    builder: (context, _) => CustomPaint(
-                      size: const Size(248, 248),
-                      painter: _RingsPainter(_fx.value, col, col2, on, connecting),
-                    ),
-                  ),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 400),
-                    width: 150,
-                    height: 150,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(colors: [col.withOpacity(on ? 0.85 : 0.5), col.withOpacity(0.12)]),
-                      border: Border.all(color: Colors.white.withOpacity(0.55), width: 2),
-                      boxShadow: [BoxShadow(color: col.withOpacity(on ? 0.65 : 0.35), blurRadius: on ? 64 : 38, spreadRadius: on ? 8 : 2)],
-                    ),
-                    child: Icon(on ? Icons.shield_rounded : Icons.power_settings_new_rounded, size: 70, color: Colors.white),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(on && VpnService.I.health.value == 2 ? 'اتصال ناپایدار' : on ? 'متصل و امن' : (connecting ? 'در حال اتصال...' : 'قطع'), style: TextStyle(color: col, fontSize: 23, fontWeight: FontWeight.w900)),
+        const Positioned.fill(child: NxDotMap()),
+        Column(children: [
+          NxConnectCircle(phase: s.phase, size: 230, onTap: () => _toggle()),
           const SizedBox(height: 2),
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Text(on ? _fmtDur(s.seconds) : '00:00:00', style: TextStyle(color: p.text, fontSize: 30, fontWeight: FontWeight.w200, letterSpacing: 4)),
-          ),
-          const SizedBox(height: 6),
-          ValueListenableBuilder<String>(
-            valueListenable: VpnService.I.note,
-            builder: (context, n, _) => Text(
-              connecting && n.isNotEmpty ? n : server,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: p.sub, fontSize: 13.5),
-            ),
-          ),
+          NxStatusPill(phase: s.phase),
+          const NxTunnelStatus(),
+          const SizedBox(height: 18),
+          const NxStatsRow(),
         ]),
       ]),
     );
@@ -413,6 +348,7 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
               ]),
             ),
             const Spacer(),
+            Tooltip(message: 'اعلان‌ها و آپدیت', child: NoticeBell(color: p.sub, size: 24, onTap: () => Navigator.push(context, adaptiveRoute((_) => const NoticesPage())))),
             IconButton(
               tooltip: 'تنظیمات کامل',
               onPressed: widget.openSettings,
@@ -421,16 +357,6 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
           ]),
           const SizedBox(height: 14),
           _hero(p, s),
-          const SizedBox(height: 12),
-          Row(children: [
-            _tile(p, Icons.south_rounded, 'سرعت دانلود', on ? '${fmtBytes(s.downSpeed)}/s' : '—', const Color(0xFF33B5FF)),
-            const SizedBox(width: 10),
-            _tile(p, Icons.north_rounded, 'سرعت آپلود', on ? '${fmtBytes(s.upSpeed)}/s' : '—', const Color(0xFFFFB020)),
-            const SizedBox(width: 10),
-            _tile(p, Icons.cloud_download_rounded, 'حجم دانلود', on ? fmtBytes(s.down) : '—', const Color(0xFF29E07F)),
-            const SizedBox(width: 10),
-            _tile(p, Icons.cloud_upload_rounded, 'حجم آپلود', on ? fmtBytes(s.up) : '—', const Color(0xFFB57BFF)),
-          ]),
           const SizedBox(height: 12),
           _chart(p),
         ]);
@@ -489,10 +415,13 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
   Widget _servers(P p) {
     return ValueListenableBuilder<List<Map<String, dynamic>>>(
       valueListenable: Store.configs,
-      builder: (context, list, _) => ValueListenableBuilder<int>(
+      builder: (context, list, _) => ValueListenableBuilder<VpnStatus>(
+       valueListenable: VpnService.I.status,
+       builder: (context, st, _) => ValueListenableBuilder<int>(
         valueListenable: VpnService.I.pingCacheRev,
         builder: (context, _, __) {
           final cache = VpnService.I.pingCache;
+          final connId = Store.locTick && st.phase == Phase.on ? '${Store.config.value?['id'] ?? ''}' : '';
           final sorted = List<Map<String, dynamic>>.from(list)
             ..sort((a, b) {
               final x = cache['${a['id']}'] ?? -1, y = cache['${b['id']}'] ?? -1;
@@ -533,7 +462,7 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
                     final txt = ms == null ? '—' : (ok ? '$ms ms' : 'timeout');
                     final col = ms == null ? p.sub : (!ok ? Colors.redAccent : (ms! < 300 ? const Color(0xFF29E07F) : (ms < 800 ? Colors.amber : Colors.orange)));
                     return _serverRow(p,
-                        sel: Store.serverId == '${c['id']}',
+                        sel: Store.serverId == '${c['id']}' || connId == '${c['id']}',
                         title: cfgTitle(c),
                         trailing: txt,
                         trailCol: col,
@@ -551,6 +480,7 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
             ),
           ]);
         },
+       ),
       ),
     );
   }
@@ -779,16 +709,7 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
       padding: const EdgeInsets.all(14),
       decoration: _card(p),
       child: Column(children: [
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(color: p.bg.withOpacity(0.4), borderRadius: BorderRadius.circular(18)),
-          child: Row(children: [
-            _tabBtn(p, 0, Icons.dns_rounded, 'سرورها'),
-            _tabBtn(p, 1, Icons.settings_suggest_rounded, 'تنظیمات $_osName'),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        Expanded(child: _tab == 0 ? _servers(p) : _osSettings(p)),
+        Expanded(child: _osSettings(p)),
       ]),
     );
   }
@@ -798,30 +719,12 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
     final p = P.of(context);
     final t = _osTheme;
     return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: const Alignment(0.55, -0.7),
-          radius: 1.1,
-          colors: [t.c1.withOpacity(0.2), Colors.transparent],
-        ),
-      ),
+      decoration: const BoxDecoration(),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 14, 14, 14),
         child: Row(children: [
           Expanded(
-            child: Stack(children: [
-              // مثل اندروید: نقشه‌ی نقطه‌ای پشت داشبورد + پیام شیشه‌ای اتصال
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ValueListenableBuilder<VpnStatus>(
-                    valueListenable: VpnService.I.status,
-                    builder: (_, st, __) => DotMapHero(on: st.phase == Phase.on, busy: st.phase == Phase.connecting),
-                  ),
-                ),
-              ),
-              Positioned.fill(child: _main(p)),
-              const Positioned.fill(child: ConnectGlassOverlay()),
-            ]),
+            child: _main(p),
           ),
           const SizedBox(width: 14),
           SizedBox(width: 380, child: _side(p)),

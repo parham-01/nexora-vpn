@@ -31,6 +31,10 @@ object AppsChannel {
                         }
                     }
                 }
+                "nativeLibDir" -> {
+                    // مسیر دقیق کتابخانه‌های بومی (libsingbox.so) از خود سیستم‌عامل
+                    result.success(try { ctx.applicationInfo.nativeLibraryDir } catch (e: Throwable) { null })
+                }
                 "packages" -> {
                     pool.execute {
                         val pm = ctx.packageManager

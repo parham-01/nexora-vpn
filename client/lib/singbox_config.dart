@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 const Set<String> kSingboxSchemes = {'hysteria2', 'hy2', 'hysteria', 'hy', 'tuic', 'wireguard', 'wg'};
 const Set<String> kAmneziaSchemes = {'awg', 'amneziawg'};
@@ -193,7 +194,7 @@ SingboxLink? parseSingboxLink(String link) {
       'tag': 'proxy',
       'address': addr,
       'private_key': user,
-      'mtu': int.tryParse(q['mtu'] ?? '') ?? 1420,
+      'mtu': int.tryParse(q['mtu'] ?? '') ?? 1280,
       'peers': [
         {
           'address': host,
@@ -224,7 +225,16 @@ Map<String, dynamic>? buildSingboxConfig(SingboxLink l, {int httpPort = 10809, i
       return null;
     }
   }
+  // WireGuard: بدون DNS داخل تونل، نام دامنه‌ها روی اندروید resolve نمی‌شود و ترافیک رد نمی‌شود
+  final peers = body['peers'];
+  final wgDns = l.endpoint && peers is List && peers.isNotEmpty && InternetAddress.tryParse('${(peers.first as Map)['address']}') != null;
   return {
+    if (wgDns)
+      'dns': {
+        'servers': [
+          {'type': 'tcp', 'tag': 'remote', 'server': '1.1.1.1', 'detour': 'proxy'}
+        ]
+      },
     'log': {'level': 'error', 'timestamp': true},
     'inbounds': [
       {'type': 'mixed', 'tag': 'mixed-in', 'listen': '127.0.0.1', 'listen_port': httpPort},
@@ -232,6 +242,6 @@ Map<String, dynamic>? buildSingboxConfig(SingboxLink l, {int httpPort = 10809, i
     ],
     if (!l.endpoint) 'outbounds': [body, {'type': 'direct', 'tag': 'direct'}] else 'outbounds': [{'type': 'direct', 'tag': 'direct'}],
     if (l.endpoint) 'endpoints': [body],
-    'route': {'final': 'proxy', if (!android) 'auto_detect_interface': true},
+    'route': {'final': 'proxy', if (wgDns) 'default_domain_resolver': 'remote', if (!android) 'auto_detect_interface': true},
   };
 }

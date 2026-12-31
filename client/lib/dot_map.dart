@@ -1,160 +1,185 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'api.dart';
-import 'geo_atlas.dart';
+import 'country_names_fa.dart';
 import 'store.dart';
 import 'vpn_service.dart';
+import 'world_map.dart';
 
-const Color _kLand = Color(0xFF8FA3C4);
-const Color _kBlue = Color(0xFF3D7BFF);
-const Color _kAmber = Color(0xFFFFC53D);
-const Color _kGreen = Color(0xFF29E07F);
-const Color _kRed = Color(0xFFFF4D5A);
+const Color _kSea = Color(0xFF1A2E39);
+const Color _kLand = Color(0xFF474B4F);
+const Color _kBorder = Color(0xFF22353F);
+const Color _kGreen = Color(0xFF5BA37F);
+const Color _kGlow = Color(0xFF7DF0B5);
+const Color _kCard = Color(0xFF25404B);
 
-/// شبکه‌ی نقطه‌ای خشکی (هر خانه ۱٫۵ درجه) که یک‌بار از مرز کشورها ساخته می‌شود.
-class _DotGrid {
-  static const double step = 1.5;
-  static const double topLat = 84;
-  static const int cols = 240; // 360 / 1.5
-  static const int rows = 96; // 144 / 1.5  (۸۴ تا ۶۰- درجه)
-  final Int16List owner; // اندیس کشور یا -1 (دریا)
-  _DotGrid._(this.owner);
-
-  static _DotGrid? _cache;
-  static GeoAtlas? _for;
-
-  static _DotGrid build(GeoAtlas atlas) {
-    if (_cache != null && identical(_for, atlas)) return _cache!;
-    final owner = Int16List(cols * rows)..fillRange(0, cols * rows, -1);
-    final cs = atlas.countries;
-    for (var ci = 0; ci < cs.length; ci++) {
-      final co = cs[ci];
-      for (var r = 0; r < rows; r++) {
-        final y = topLat - (r + 0.5) * step;
-        for (var c = 0; c < cols; c++) {
-          if (owner[r * cols + c] != -1) continue;
-          final x = -180 + (c + 0.5) * step;
-          var inside = false;
-          for (final g in co.rings) {
-            if (x < g.minLon || x > g.maxLon || y < g.minLat || y > g.maxLat) continue;
-            if (_inRing(g, x, y)) inside = !inside;
-          }
-          if (inside) owner[r * cols + c] = ci;
-        }
-      }
-    }
-    _for = atlas;
-    return _cache = _DotGrid._(owner);
-  }
-
-  static bool _inRing(GeoRing g, double x, double y) {
-    final ll = g.ll;
-    final n = g.n;
-    var inside = false;
-    for (var i = 0, j = n - 1; i < n; j = i++) {
-      final xi = ll[2 * i], yi = ll[2 * i + 1], xj = ll[2 * j], yj = ll[2 * j + 1];
-      if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
-    }
-    return inside;
-  }
-}
-
-/// نقشه‌ی نقطه‌ای صفحه‌ی خانه: نقطه‌ی لوکیشن واقعی کاربر، و بعد از اتصال یک مسیر نقطه‌چین
-/// تا کشور جدید (کشور مقصد آبی می‌شود). هیچ صفحه‌ی تمام‌صفحه‌ای باز نمی‌شود.
-class DotMapHero extends StatefulWidget {
+class DotMapHero extends StatelessWidget {
   final bool on;
   final bool busy;
-  const DotMapHero({super.key, required this.on, required this.busy});
+  final double height;
+  const DotMapHero({super.key, required this.on, required this.busy, this.height = 250});
 
   @override
-  State<DotMapHero> createState() => _DotMapHeroState();
+  Widget build(BuildContext context) => HomeMapCard(on: on, busy: busy, height: height);
 }
 
-class _DotMapHeroState extends State<DotMapHero> with SingleTickerProviderStateMixin {
+class HomeMapCard extends StatefulWidget {
+  final bool on;
+  final bool busy;
+  final double height;
+  // حالت «آی‌پی من»: نقشه فقط موقعیت [geo] را نشان می‌دهد (بدون پایش خودکار و بدون وابستگی به وضعیت VPN)
+  final bool fixed;
+  final Geo? geo;
+  final double? lat, lon;
+  final bool loading;
+  final VoidCallback? onTap;
+  const HomeMapCard({
+    super.key,
+    required this.on,
+    required this.busy,
+    this.height = 250,
+    this.fixed = false,
+    this.geo,
+    this.lat,
+    this.lon,
+    this.loading = false,
+    this.onTap,
+  });
+
+  @override
+  State<HomeMapCard> createState() => _HomeMapCardState();
+}
+
+class _HomeMapCardState extends State<HomeMapCard> with SingleTickerProviderStateMixin {
   late final Ticker _tk;
-  final ValueNotifier<int> _rev = ValueNotifier<int>(0);
+  final ValueNotifier<int> _rev = ValueNotifier<int>(0); // هر فریم: پالس نشانگر و خط مسیر
+  final ValueNotifier<int> _camRev = ValueNotifier<int>(0); // فقط وقتی خود نقشه عوض شد (دوربین/هایلایت)
+  final ValueNotifier<int> _ui = ValueNotifier<int>(0);
+  late final _MapLayer _mapLayer = _MapLayer(this);
+  late final _MarkerLayer _markerLayer = _MarkerLayer(this);
   double _t = 0;
-  // دوربین
-  double _cLon = 53, _cLat = 32, _span = 95;
-  bool _camInit = false;
-  // پیشرفت مسیر و روشن شدن کشور مقصد
-  double _link = 0, _hl = 0, _ret = 0;
-  _Pt? _rDest, _rHome, _lastHome;
-  // مبدأ و مقصد
-  String _homeCode = '';
+  double _cx = 0, _cy = 0, _sc = 1;
+  bool _camInit = false, _settled = false, _sized = false;
+  Size _size = const Size(360, 250);
+  Geo? _homeGeo;
+  String _homeIso = '', _destIso = '';
   String _destCode = '';
-  _Pt? _home, _dest;
-  int _homeIdx = -1, _destIdx = -1;
-  _DotGrid? _grid;
-  bool _gridQueued = false;
+  bool _fetching = false;
+  Timer? _poll;
+  Geo? _liveGeo;
 
   @override
   void initState() {
     super.initState();
-    _homeCode = Store.getStr('homeGeoCode');
-    GeoAtlas.preload();
-    GeoAtlas.ready.addListener(_onAtlas);
-    VpnService.I.status.addListener(_onState);
+    _loadHome();
+    WorldMapStore.preload();
+    WorldMapStore.ready.addListener(_onState);
+    VpnService.I.status.addListener(_onStatus);
     VpnService.I.geo.addListener(_onState);
     VpnService.I.homeRev.addListener(_onHome);
     _tk = createTicker(_onTick)..start();
-    _onAtlas();
-    _resolveHome();
+    _fetchHome();
+    _onState();
+    if (!widget.fixed) _poll = Timer.periodic(const Duration(seconds: 5), (_) => _pollIp());
+  }
+
+  void _loadHome() {
+    final c = Store.getStr('homeGeoCode');
+    if (c.length == 2) {
+      _homeGeo = Geo(Store.getStr('homeGeoIp'), Store.getStr('homeGeoName'), c.toUpperCase(), city: Store.getStr('homeGeoCity'));
+    }
+  }
+
+  Future<void> _saveHome(Geo g) async {
+    await Store.setStr('homeGeoCode', g.code.toUpperCase());
+    await Store.setStr('homeGeoIp', g.ip);
+    await Store.setStr('homeGeoName', g.country);
+    await Store.setStr('homeGeoCity', g.city);
+  }
+
+  Geo _norm(Geo g) => Geo(g.ip, g.country, g.code.toUpperCase(), city: g.city, region: g.region, dbCode: g.dbCode, cfCode: g.cfCode);
+
+  Future<void> _pollIp() async {
+    if (!mounted || _fetching || widget.fixed) return;
+    final ph = VpnService.I.status.value.phase;
+    if (ph == Phase.connecting) return;
+    _fetching = true;
+    try {
+      final g = await Api.geo(proxy: ph == Phase.on ? VpnService.I.exitProxy : null, attempts: 1);
+      if (!mounted) return;
+      final now = VpnService.I.status.value.phase;
+      // اگر وسط بررسی وضعیت اتصال عوض شد نتیجه کنار گذاشته می‌شود (IP شبکه‌ی خود کاربر به‌جای خروجی نشان داده نشود)
+      if (g != null && g.code.length == 2 && now == ph) {
+        if (ph == Phase.on) {
+          _liveGeo = _norm(g);
+        } else {
+          _homeGeo = _norm(g);
+          await _saveHome(_homeGeo!);
+        }
+        _onState();
+      }
+    } catch (_) {}
+    _fetching = false;
   }
 
   @override
-  void didUpdateWidget(covariant DotMapHero old) {
+  void didUpdateWidget(covariant HomeMapCard old) {
     super.didUpdateWidget(old);
-    _onState();
+    _recalc();
+    // تغییر هایلایت وسط build اعلام نمی‌شود؛ بعد از فریم نقشه دوباره رسم می‌شود
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _camRev.value++;
+      _ui.value++;
+    });
   }
 
   @override
   void dispose() {
-    GeoAtlas.ready.removeListener(_onAtlas);
-    VpnService.I.status.removeListener(_onState);
+    WorldMapStore.ready.removeListener(_onState);
+    VpnService.I.status.removeListener(_onStatus);
     VpnService.I.geo.removeListener(_onState);
     VpnService.I.homeRev.removeListener(_onHome);
+    _poll?.cancel();
     _tk.dispose();
     _rev.dispose();
+    _camRev.dispose();
+    _ui.dispose();
     super.dispose();
   }
 
-  // لوکیشن واقعی کاربر (قبل از اتصال): اول کش، بعد یک استعلام مستقیم سریع
-  Future<void> _resolveHome() async {
-    if (_homeCode.length == 2) return;
-    if (VpnService.I.status.value.phase != Phase.off) return;
-    try {
-      final g = await Api.geo(attempts: 1);
-      if (g != null && g.code.length == 2 && VpnService.I.status.value.phase == Phase.off) {
-        _homeCode = g.code.toUpperCase();
-        await Store.setStr('homeGeoCode', _homeCode);
-        if (mounted) _onState();
-      }
-    } catch (_) {}
-  }
-
-  void _onHome() {
-    final c = Store.getStr('homeGeoCode');
-    if (c.length == 2) _homeCode = c.toUpperCase();
+  void _onStatus() {
+    if (VpnService.I.status.value.phase == Phase.off) {
+      Future<void>.delayed(const Duration(milliseconds: 1800), () {
+        if (mounted) _fetchHome(force: true);
+      });
+    }
     _onState();
   }
 
-  void _onAtlas() {
-    final atlas = GeoAtlas.ready.value;
-    if (atlas == null || _grid != null || _gridQueued) {
-      _onState();
-      return;
-    }
-    _gridQueued = true;
-    // ساخت شبکه بعد از اولین فریم تا صفحه‌ی خانه نپرد
-    Future<void>.delayed(const Duration(milliseconds: 60), () {
-      if (!mounted) return;
-      _grid = _DotGrid.build(atlas);
-      _onState();
-    });
+  void _onHome() {
+    _loadHome();
+    _onState();
+  }
+
+  Future<void> _fetchHome({bool force = false}) async {
+    if (_fetching || widget.fixed) return;
+    if (VpnService.I.status.value.phase != Phase.off) return;
+    if (!force && _homeGeo != null && _homeGeo!.ip.isNotEmpty) return;
+    _fetching = true;
+    try {
+      final g = await Api.geo(attempts: 2);
+      if (g != null && g.code.length == 2 && VpnService.I.status.value.phase == Phase.off) {
+        _homeGeo = _norm(g);
+        await _saveHome(_homeGeo!);
+        if (mounted) _onState();
+      }
+    } catch (_) {}
+    _fetching = false;
   }
 
   String _currentDestCode() {
@@ -171,297 +196,376 @@ class _DotMapHeroState extends State<DotMapHero> with SingleTickerProviderStateM
     return code.length == 2 ? code.toUpperCase() : '';
   }
 
-  _Pt? _pt(GeoAtlas atlas, String code) {
-    if (code.length != 2) return null;
-    final co = atlas.byCode(code);
-    if (co == null) return null;
-    return _Pt(co.cLon, co.cLat.clamp(-58.0, 82.0).toDouble(), atlas.countries.indexOf(co));
+  void _onState() {
+    _recalc();
+    _camRev.value++;
+    _ui.value++;
   }
 
-  void _onState() {
-    final atlas = GeoAtlas.ready.value;
-    if (atlas == null) return;
-    _destCode = widget.on ? _currentDestCode() : '';
-    // اگر بعد از اتصال کشور خروجی با کشور «خانه» یکی بود، مبدأ معتبر نبوده؛ پاکش کن.
-    if (widget.on && _destCode.isNotEmpty && _destCode == _homeCode.toUpperCase()) {
-      _homeCode = '';
-      Store.setStr('homeGeoCode', '');
+  void _recalc() {
+    if (widget.fixed) {
+      final c = (widget.geo?.code ?? '').toUpperCase();
+      _destCode = c.length == 2 ? c : '';
+      _destIso = _destCode;
+      _homeIso = '';
+      return;
     }
-    final h0 = _pt(atlas, _homeCode);
-    if (h0 != null) {
-      _home = h0;
-      _lastHome = h0;
-    } else if (widget.on && _lastHome != null && _link > 0.001) {
-      // لوکیشن مبدأ لحظه‌ای گم شد؛ تا وقتی متصلیم خط را نگه دار
-      _home = _lastHome;
-    } else {
-      _home = null;
-    }
-    var nd = widget.on ? _pt(atlas, _destCode) : null;
-    // مقصد را تا وقتی متصل هستیم نگه دار (اگر geo لحظه‌ای خالی شد، خط یک‌دفعه نپرد)
-    if (widget.on && nd == null && _dest != null) nd = _dest;
-    if (!widget.on && _dest != null && _link > 0.05) {
-      // قطع شد: خط قرمز به‌آرامی از مقصد به مبدأ برمی‌گردد
-      _rDest = _dest;
-      _rHome = _home ?? _lastHome;
-      _ret = _link;
-      _link = 0;
-    }
-    if (nd != null) {
-      _rDest = null;
-      _rHome = null;
-      _ret = 0;
-    }
-    _dest = nd;
-    _homeIdx = _home?.idx ?? -1;
-    _destIdx = _dest?.idx ?? -1;
+    if (!widget.on) _liveGeo = null;
+    _destCode = widget.on ? (_liveGeo?.code ?? _currentDestCode()) : '';
+    _homeIso = (_homeGeo?.code ?? '').toUpperCase();
+    _destIso = _destCode.toUpperCase();
+  }
+
+  bool _has(WorldMapData m, String iso) => iso.length == 2 && m.countries.containsKey(iso);
+
+  /// کشوری که سبز می‌شود: خروجی (وقتی وصل است) یا کشور خود کاربر (وقتی وصل نیست).
+  String _hiIso(WorldMapData m) {
+    if (_has(m, _destIso)) return _destIso;
+    return !widget.on && _has(m, _homeIso) ? _homeIso : '';
+  }
+
+  /// کشوری که دوربین رویش می‌ایستد.
+  String _camIso(WorldMapData m) {
+    if (_has(m, _destIso)) return _destIso;
+    return _has(m, _homeIso) ? _homeIso : '';
   }
 
   void _onTick(Duration d) {
     final t = d.inMicroseconds / 1000000.0;
     final dt = (t - _t).clamp(0.0, 0.1).toDouble();
     _t = t;
-    // هدف دوربین
-    double tLon, tLat, tSpan;
-    final h = _home, de = _dest ?? _rDest;
-    if (h != null && de != null) {
-      final dl = _wrap(de.lon - h.lon);
-      tLon = _wrap(h.lon + dl / 2);
-      tLat = (h.lat + de.lat) / 2;
-      tSpan = max(230.0, max(dl.abs() * 1.7, (de.lat - h.lat).abs() * 1.7 * 1.25)).clamp(230.0, 360.0).toDouble();
-    } else if (de != null) {
-      tLon = de.lon;
-      tLat = de.lat;
-      tSpan = 110;
-    } else if (h != null) {
-      tLon = h.lon;
-      tLat = h.lat;
-      tSpan = 95;
-    } else {
-      tLon = 53;
-      tLat = 32;
-      tSpan = 95;
-    }
-    if (!_camInit) {
-      _cLon = tLon;
-      _cLat = tLat;
-      _span = tSpan;
-      _camInit = true;
-    } else {
-      final k = min(1.0, dt * 2.2);
-      _cLon = _wrap(_cLon + _wrap(tLon - _cLon) * k);
-      _cLat += (tLat - _cLat) * k;
-      _span += (tSpan - _span) * k;
-    }
-    // مسیر و هایلایت
-    final wantLink = (widget.on && h != null && de != null) ? 1.0 : 0.0;
-    _link += (wantLink - _link).clamp(-dt / 5.0, dt / 5.0).toDouble();
-    _link = _link.clamp(0.0, 1.0).toDouble();
-    final wantHl = (widget.on && de != null && (h == null || _link > 0.85)) ? 1.0 : 0.0;
-    _hl += (wantHl - _hl).clamp(-dt / 0.4, dt / 0.8).toDouble();
-    _hl = _hl.clamp(0.0, 1.0).toDouble();
-    if (_rDest != null) {
-      _ret -= dt / 5.0;
-      if (_ret <= 0) {
-        _ret = 0;
-        _rDest = null;
-        _rHome = null;
+    final map = WorldMapStore.ready.value;
+    if (map != null && _sized) {
+      final tg = WorldMapStore.cameraFor(map, _camIso(map), _size.width, _size.height);
+      if (!_camInit) {
+        _cx = tg.cx;
+        _cy = tg.cy;
+        _sc = tg.scale;
+        _camInit = true;
+        _settled = true;
+        _camRev.value++;
+      } else {
+        final k = min(1.0, dt * 4.0);
+        final nx = _cx + (tg.cx - _cx) * k;
+        final ny = _cy + (tg.cy - _cy) * k;
+        final ns = _sc * pow(tg.scale / _sc, k).toDouble();
+        final close = (tg.cx - nx).abs() * ns < 0.4 && (tg.cy - ny).abs() * ns < 0.4 && (ns / tg.scale - 1).abs() < 0.002;
+        if (close) {
+          final changed = !_settled || _cx != tg.cx || _cy != tg.cy || _sc != tg.scale;
+          _cx = tg.cx;
+          _cy = tg.cy;
+          _sc = tg.scale;
+          _settled = true;
+          if (changed) _camRev.value++;
+        } else {
+          _cx = nx;
+          _cy = ny;
+          _sc = ns;
+          _settled = false;
+          _camRev.value++;
+        }
       }
     }
     _rev.value++;
   }
 
+  Widget _info() {
+    return ValueListenableBuilder<int>(
+      valueListenable: _ui,
+      builder: (_, __, ___) {
+        final g = VpnService.I.geo.value;
+        Geo? shown;
+        if (widget.fixed) {
+          shown = widget.geo;
+        } else if (widget.on) {
+          shown = _liveGeo ?? g;
+        } else if (!widget.busy) {
+          shown = _homeGeo;
+        }
+        final code = widget.fixed
+            ? (shown?.code ?? '')
+            : widget.on
+                ? ((shown?.code.isNotEmpty == true) ? shown!.code : _destCode)
+                : (_homeGeo?.code ?? '');
+        final name = code.length == 2 ? countryFa(code, shown?.country ?? '') : (shown?.country ?? '');
+        final ip = shown?.ip ?? '';
+        final city = shown?.city ?? '';
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: Container(
+            width: 190,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            decoration: BoxDecoration(
+              color: _kCard.withOpacity(0.95),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 18, offset: Offset(0, 6))],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name.isEmpty ? '—' : name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(!widget.fixed && widget.on ? 'IP جدید شما' : 'IP شما', style: const TextStyle(color: Color(0xFFA7B6BD), fontSize: 16)),
+                const SizedBox(height: 10),
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ip.isEmpty
+                        ? _Dots(t: _rev)
+                        : Text(ip, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _kGlow, fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 0.3)),
+                  ),
+                ),
+                if (city.isNotEmpty)
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(city, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFFA7B6BD), fontSize: 12.5)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _hint() {
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: _kCard.withOpacity(0.88),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: const [BoxShadow(color: Color(0x44000000), blurRadius: 10, offset: Offset(0, 3))],
+        ),
+        child: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            widget.loading
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: _kGlow))
+                : const Icon(Icons.refresh_rounded, size: 16, color: _kGlow),
+            const SizedBox(width: 6),
+            Text(widget.loading ? 'در حال بررسی…' : 'لمس نقشه برای تازه‌سازی', style: const TextStyle(color: Color(0xFFD5E2E8), fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    // محو شدن لبه‌ها (افقی و عمودی) تا نقشه به‌عنوان پس‌زمینه‌ی کل صفحه در پس‌زمینه حل شود
-    Widget fade(Axis axis, Widget child) => ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (r) => LinearGradient(
-            begin: axis == Axis.horizontal ? Alignment.centerLeft : Alignment.topCenter,
-            end: axis == Axis.horizontal ? Alignment.centerRight : Alignment.bottomCenter,
-            colors: axis == Axis.horizontal ? const [Color(0x00FFFFFF), Colors.white, Colors.white, Color(0x00FFFFFF)] : const [Color(0x00FFFFFF), Colors.white, Colors.white, Colors.white],
-            stops: axis == Axis.horizontal ? const [0.0, 0.14, 0.86, 1.0] : const [0.0, 0.08, 0.5, 1.0],
-          ).createShader(r),
-          child: child,
-        );
-    return FractionallySizedBox(
-      alignment: Alignment.topCenter,
-      widthFactor: 1,
-      heightFactor: 0.5,
-      child: RepaintBoundary(
-        child: fade(Axis.vertical, fade(Axis.horizontal, CustomPaint(isComplex: true, painter: _MapPainter(this)))),
+    final card = Container(
+      height: widget.height,
+      margin: const EdgeInsets.only(top: 6, bottom: 8),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(28), color: _kSea),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: Stack(children: [
+          Positioned.fill(child: RepaintBoundary(child: CustomPaint(isComplex: true, painter: _mapLayer))),
+          Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _markerLayer)))),
+          Align(alignment: const Alignment(0.88, 0.78), child: _info()),
+          if (widget.fixed) Positioned(top: 12, left: 12, child: _hint()),
+        ]),
       ),
+    );
+    if (widget.onTap == null) return card;
+    return GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: card);
+  }
+}
+
+class _Dots extends StatelessWidget {
+  final ValueNotifier<int> t;
+  const _Dots({required this.t});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: t,
+      builder: (_, v, __) => Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 0; i < 3; i++)
+          Container(
+            width: 7,
+            height: 7,
+            margin: const EdgeInsets.only(right: 4),
+            decoration: BoxDecoration(shape: BoxShape.circle, color: _kGlow.withOpacity(0.35 + 0.65 * (0.5 + 0.5 * sin(v * 0.12 - i * 0.9)))),
+          ),
+      ]),
     );
   }
 }
 
-double _wrap(double d) {
-  while (d > 180) {
-    d -= 360;
-  }
-  while (d < -180) {
-    d += 360;
-  }
-  return d;
-}
+/// لایه‌ی نقشه: کشورهای واقعی (Natural Earth). وقتی دوربین ثابت است یک Picture کش‌شده کشیده می‌شود؛
+/// فقط هنگام حرکت دوربین مسیرها مستقیم رسم می‌شوند.
+class _MapLayer extends CustomPainter {
+  final _HomeMapCardState s;
+  _MapLayer(this.s) : super(repaint: s._camRev);
 
-class _Pt {
-  final double lon, lat;
-  final int idx;
-  const _Pt(this.lon, this.lat, this.idx);
-}
-
-class _MapPainter extends CustomPainter {
-  final _DotMapHeroState s;
-  _MapPainter(this.s) : super(repaint: s._rev);
+  ui.Picture? _pic;
+  String _key = '';
 
   @override
-  bool shouldRepaint(covariant _MapPainter old) => true;
+  bool shouldRepaint(covariant _MapLayer old) => true;
+
+  void _fallback(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = _kSea);
+    final faint = Paint()
+      ..color = _kBorder.withOpacity(0.55)
+      ..strokeWidth = 1;
+    for (var i = 1; i < 5; i++) {
+      final y = size.height * i / 5;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), faint);
+    }
+    for (var i = 1; i < 8; i++) {
+      final x = size.width * i / 8;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), faint);
+    }
+  }
+
+  void _draw(Canvas canvas, Size size, WorldMapData map, String hi) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = _kSea);
+    final sc = s._sc;
+    final ox = size.width / 2 - s._cx * sc;
+    final oy = size.height / 2 - s._cy * sc;
+    final vis = Rect.fromLTRB(-ox / sc, -oy / sc, (size.width - ox) / sc, (size.height - oy) / sc);
+    canvas.save();
+    canvas.translate(ox, oy);
+    canvas.scale(sc, sc);
+    final fill = Paint()
+      ..style = PaintingStyle.fill
+      ..color = _kLand;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 1.2 / sc
+      ..color = _kBorder;
+    MapCountry? lit;
+    for (final c in map.list) {
+      if (c.iso == 'AQ' || !c.bounds.overlaps(vis)) continue;
+      if (c.iso == hi) {
+        lit = c;
+        continue;
+      }
+      canvas.drawPath(c.path, fill);
+      canvas.drawPath(c.path, stroke);
+    }
+    // کشور هایلایت آخر کشیده می‌شود تا لبه‌اش روی مرز همسایه‌ها بنشیند
+    if (lit != null) {
+      fill.color = _kGreen;
+      canvas.drawPath(lit.path, fill);
+      canvas.drawPath(lit.path, stroke);
+    }
+    canvas.restore();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final grid = s._grid;
     final w = size.width, h = size.height;
     if (w <= 0 || h <= 0) return;
-    final span = s._span;
-    final spanLat = span * h / w;
-    final left = s._cLon - span / 2;
-    final top = s._cLat + spanLat / 2;
-    double px(double lon) => (lon - left) / span * w;
-    double py(double lat) => (top - lat) / spanLat * h;
+    s._size = size;
+    s._sized = true;
+    final map = WorldMapStore.ready.value;
+    if (map == null || !s._camInit) {
+      _fallback(canvas, size);
+      return;
+    }
+    final hi = s._hiIso(map);
+    if (!s._settled) {
+      _draw(canvas, size, map, hi);
+      return;
+    }
+    final key = '${s._cx.toStringAsFixed(5)}|${s._cy.toStringAsFixed(5)}|${s._sc.toStringAsFixed(3)}|${w.round()}|${h.round()}|$hi|${identityHashCode(map)}';
+    if (_pic == null || key != _key) {
+      final rec = ui.PictureRecorder();
+      _draw(Canvas(rec, Offset.zero & size), size, map, hi);
+      _pic?.dispose();
+      _pic = rec.endRecording();
+      _key = key;
+    }
+    canvas.drawPicture(_pic!);
+  }
+}
 
-    if (grid != null) {
-      final spacing = _DotGrid.step / span * w;
-      final r = (spacing * 0.30).clamp(0.7, 2.8).toDouble();
-      final int c0 = ((left + 180) / _DotGrid.step).floor().clamp(0, _DotGrid.cols - 1).toInt();
-      final int c1 = ((left + span + 180) / _DotGrid.step).ceil().clamp(0, _DotGrid.cols - 1).toInt();
-      final int r0 = ((_DotGrid.topLat - top) / _DotGrid.step).floor().clamp(0, _DotGrid.rows - 1).toInt();
-      final int r1 = ((_DotGrid.topLat - (top - spanLat)) / _DotGrid.step).ceil().clamp(0, _DotGrid.rows - 1).toInt();
-      final landB = List<List<double>>.generate(4, (_) => <double>[]);
-      final homeDots = <double>[];
-      final destDots = <double>[];
-      for (var rr = r0; rr <= r1; rr++) {
-        final lat = _DotGrid.topLat - (rr + 0.5) * _DotGrid.step;
-        final y = py(lat);
-        for (var cc = c0; cc <= c1; cc++) {
-          final o = grid.owner[rr * _DotGrid.cols + cc];
-          if (o < 0) continue;
-          final lon = -180 + (cc + 0.5) * _DotGrid.step;
-          final x = px(lon);
-          if (o == s._destIdx && s._hl > 0.02) {
-            destDots..add(x)..add(y);
-          } else if (o == s._homeIdx) {
-            homeDots..add(x)..add(y);
-          } else {
-            final fy = y / h;
-            landB[fy < 0.45 ? 0 : (fy < 0.65 ? 1 : (fy < 0.85 ? 2 : 3))]..add(x)..add(y);
-          }
-        }
-      }
-      Paint dotPaint(Color c, [double k = 1.0]) => Paint()
-        ..color = c
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = r * 2 * k;
-      void pts(List<double> l, Paint p) {
-        if (l.isEmpty) return;
-        canvas.drawRawPoints(ui.PointMode.points, Float32List.fromList(l), p);
-      }
+/// لایه‌ی نشانگر: نقطه‌ی خروجی با پالس، و وقتی وصل است خط چین از کشور خود کاربر تا خروجی.
+class _MarkerLayer extends CustomPainter {
+  final _HomeMapCardState s;
+  _MarkerLayer(this.s) : super(repaint: s._rev);
 
-      const ops = [0.50, 0.40, 0.30, 0.22];
-      const ks = [1.0, 0.88, 0.74, 0.6];
-      for (var i = 3; i >= 0; i--) {
-        pts(landB[i], dotPaint(_kLand.withOpacity(ops[i]), ks[i]));
-      }
-      pts(homeDots, dotPaint(_kLand.withOpacity(0.78)));
-      if (destDots.isNotEmpty) {
-        pts(destDots, dotPaint(Color.lerp(_kLand.withOpacity(0.5), _kBlue, s._hl)!.withOpacity(0.55 + 0.4 * s._hl)));
+  @override
+  bool shouldRepaint(covariant _MarkerLayer old) => true;
+
+  void _dashed(Canvas c, Path p, Paint paint, double on, double off) {
+    for (final m in p.computeMetrics()) {
+      var d = 0.0;
+      while (d < m.length) {
+        c.drawPath(m.extractPath(d, min(d + on, m.length)), paint);
+        d += on + off;
       }
     }
+  }
 
-    final home = s._home ?? (s._ret > 0.001 ? s._rHome : null);
-    final dest = s._dest;
-    final rdest = dest ?? s._rDest;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final map = WorldMapStore.ready.value;
+    if (map == null || !s._camInit) return;
+    if (s.widget.fixed) {
+      final sc0 = s._sc;
+      final ox0 = size.width / 2 - s._cx * sc0;
+      final oy0 = size.height / 2 - s._cy * sc0;
+      final la = s.widget.lat, lo = s.widget.lon;
+      Offset? pt;
+      if (la != null && lo != null) {
+        pt = Offset(mercX(lo) * sc0 + ox0, -mercY(la) * sc0 + oy0);
+      } else if (s._has(map, s._destIso)) {
+        final lb = map.countries[s._destIso]!.label;
+        pt = Offset(lb.dx * sc0 + ox0, lb.dy * sc0 + oy0);
+      }
+      if (pt == null) return;
+      final pp = (s._t * 0.6) % 1.0;
+      canvas.drawCircle(pt, 5 + 18 * pp, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.4..color = _kGlow.withOpacity((1 - pp) * 0.55));
+      canvas.drawCircle(pt, 11, Paint()..color = _kGlow.withOpacity(0.28)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
+      canvas.drawCircle(pt, 4.8, Paint()..color = _kGlow);
+      canvas.drawCircle(pt, 2, Paint()..color = Colors.white);
+      return;
+    }
+    final dest = s._has(map, s._destIso) ? map.countries[s._destIso] : null;
+    final home = s._has(map, s._homeIso) ? map.countries[s._homeIso] : null;
+    final target = dest ?? home;
+    if (target == null) return;
+    final sc = s._sc;
+    final ox = size.width / 2 - s._cx * sc;
+    final oy = size.height / 2 - s._cy * sc;
+    Offset scr(MapCountry c) => Offset(c.label.dx * sc + ox, c.label.dy * sc + oy);
     final t = s._t;
-    Offset? hp, dp;
-    if (home != null) hp = Offset(px(home.lon), py(home.lat));
-    if (rdest != null) dp = Offset(px(home != null ? home.lon + _wrap(rdest.lon - home.lon) : rdest.lon), py(rdest.lat));
 
-    if (home != null && rdest != null && (s._link > 0.001 || s._ret > 0.001)) {
-      final dLon = _wrap(rdest.lon - home.lon);
-      final a = Offset(px(home.lon), py(home.lat));
-      final b = Offset(px(home.lon + dLon), py(rdest.lat));
-      final dist = (b - a).distance;
-      // کمان نرم و تمیز (بزیه): همیشه رو به بالا، بدون پیچ‌وخم
-      final lift = (dist * 0.20).clamp(8.0, 64.0).toDouble();
-      final ctrl = Offset((a.dx + b.dx) / 2, (a.dy + b.dy) / 2 - lift * 2);
-      Offset at(double u) {
-        final k = 1 - u;
-        return a * (k * k) + ctrl * (2 * k * u) + b * (u * u);
-      }
-
-      final n = max(64, (dist / 1.5).round());
-      void draw(double prog, Color col, bool packets) {
-        final shown = (n * prog).floor();
-        if (shown < 1) return;
-        final path = Path()..moveTo(a.dx, a.dy);
-        var tip = a;
-        for (var i = 1; i <= shown; i++) {
-          tip = at(i / n);
-          path.lineTo(tip.dx, tip.dy);
-        }
-        final stroke = Paint()
+    if (s.widget.on && dest != null && home != null && dest.iso != home.iso) {
+      final a = scr(home), b = scr(dest);
+      final mid = Offset((a.dx + b.dx) / 2, min(a.dy, b.dy) - (a.dx - b.dx).abs() * 0.25 - 20);
+      final route = Path()
+        ..moveTo(a.dx, a.dy)
+        ..quadraticBezierTo(mid.dx, mid.dy, b.dx, b.dy);
+      _dashed(
+        canvas,
+        route,
+        Paint()
           ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
           ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round;
-        canvas.drawPath(path, stroke..strokeWidth = 12..color = col.withOpacity(0.20)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9));
-        final core = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..strokeWidth = 3.4
-          ..shader = ui.Gradient.linear(a, (b - a).distance < 1 ? a + const Offset(1, 0) : b, [col.withOpacity(0.30), col, col], const [0.0, 0.5, 1.0]);
-        canvas.drawPath(path, core);
-        canvas.drawPath(path, Paint()..style = PaintingStyle.stroke..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round..strokeWidth = 1.1..color = Colors.white.withOpacity(0.75));
-        if (prog < 0.999) {
-          canvas.drawCircle(tip, 9, Paint()..color = col.withOpacity(0.55)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7));
-          canvas.drawCircle(tip, 3, Paint()..color = Colors.white);
-        }
-        if (packets) {
-          void packet(double u, bool back) {
-            final q = at(back ? 1 - u : u);
-            canvas.drawCircle(q, 7, Paint()..color = col.withOpacity(0.45)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
-            canvas.drawCircle(q, 2.6, Paint()..color = Colors.white);
-          }
-
-          for (var k = 0; k < 2; k++) {
-            packet(((t * 0.2) + k / 2) % 1.0, false);
-            packet(((t * 0.2) + k / 2 + 0.25) % 1.0, true);
-          }
-        }
-      }
-
-      if (s._link > 0.001) draw(s._link, _kGreen, s._link >= 0.999);
-      if (s._ret > 0.001) draw(s._ret, _kRed, false);
+          ..color = _kGlow.withOpacity(0.7),
+        10,
+        9,
+      );
+      canvas.drawCircle(a, 4.5, Paint()..color = _kGlow);
     }
 
-    void marker(Offset c, Color color, double pulseOffset) {
-      final p = ((t * 0.6) + pulseOffset) % 1.0;
-      canvas.drawCircle(c, 5 + 20 * p, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.4..color = color.withOpacity((1 - p) * 0.55));
-      canvas.drawCircle(c, 12, Paint()..color = color.withOpacity(0.28)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9));
-      canvas.drawCircle(c, 5.2, Paint()..color = color);
-      canvas.drawCircle(c, 2.2, Paint()..color = Colors.white);
-    }
-
-    // لوکیشن قبلی (خانه)
-    if (hp != null) {
-      final color = s.widget.busy ? _kAmber : (dest != null ? Colors.white.withOpacity(0.85) : _kLand);
-      marker(hp, color, 0);
-    }
-    // لوکیشن جدید
-    if (dp != null && dest != null && (s._link > 0.9 || home == null)) {
-      marker(dp, _kBlue, 0.4);
-    } else if (dp != null && s._rDest != null && s._ret > 0.05) {
-      marker(dp, _kRed, 0.4);
-    }
+    final c = scr(target);
+    final p = ((t * 0.6)) % 1.0;
+    canvas.drawCircle(c, 5 + 18 * p, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.4..color = _kGlow.withOpacity((1 - p) * 0.55));
+    canvas.drawCircle(c, 11, Paint()..color = _kGlow.withOpacity(0.28)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
+    canvas.drawCircle(c, 4.8, Paint()..color = _kGlow);
+    canvas.drawCircle(c, 2, Paint()..color = Colors.white);
   }
 }

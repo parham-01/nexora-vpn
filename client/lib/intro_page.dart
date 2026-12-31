@@ -9,7 +9,7 @@ import 'store.dart';
 // ═════════════════════════════════════════════════════════════════════════════
 //  راهنمای ورود NEXORA (فقط اولین اجرا)
 //  ۱) انیمیشن سینمایی ورود: سفر ستاره‌ای، حلقه‌های پیکسلی، انفجار قلب، عنوان گلیچی و افتادن میمی
-//  ۲) تور نورافکنی: میمی (گربه‌ی پیکسلی صورتی) همه‌ی بخش‌های «خانه» و بعد «Firefox» را
+//  ۲) تور نورافکنی: میمی (گربه‌ی پیکسلی صورتی) همه‌ی بخش‌های «خانه»
 //     دونه‌دونه و به ترتیب نشان می‌دهد؛ دکمه‌ی Skip صورتی همیشه بالا است.
 //  هر نوع خروج (Skip / شروع / برگشت) یعنی دیده شد؛ دیگر نمایش داده نمی‌شود (Store.introSeen).
 // ═════════════════════════════════════════════════════════════════════════════
@@ -627,7 +627,7 @@ class _CinemaPainter extends CustomPainter {
 // ───────────────────────── مراحل تور ─────────────────────────
 class _TourStep {
   final String? target;
-  final int tab; // 0 = خانه ، 3 = Firefox
+  final int tab; // 0 = خانه
   final String badge;
   final IconData icon;
   final String title;
@@ -638,34 +638,18 @@ class _TourStep {
 }
 
 const List<_TourStep> _kSteps = [
-  _TourStep(null, 0, '', Icons.favorite_rounded, 'سلام! من میمی‌ام', 'راهنمای NEXORA VPN هستم. یه دور کامل خونه و Firefox رو باهم می‌چرخیم؛ دونه‌دونه و به ترتیب!', mood: CatMood.happy),
+  _TourStep(null, 0, '', Icons.favorite_rounded, 'سلام! من میمی‌ام', 'راهنمای NEXORA VPN هستم. یه دور کامل خونه رو باهم می‌چرخیم؛ دونه‌دونه و به ترتیب!', mood: CatMood.happy),
   // ── خانه ──
   _TourStep('home.menu', 0, 'خانه', Icons.person_rounded, 'پروفایل', 'از این دکمه‌ی بالا سمت راست، اسمت رو می‌بینی و وارد تنظیمات میشی.'),
   _TourStep('home.premium', 0, 'خانه', Icons.workspace_premium_rounded, 'پریمیوم', 'این تاج طلایی نسخه‌ی پریمیومه؛ به‌زودی میاد!', mood: CatMood.happy),
   _TourStep('home.status', 0, 'خانه', Icons.wifi_tethering_rounded, 'وضعیت اتصال', 'این برچسب میگه آماده‌ی اتصالی، در حال اتصالی یا وصل شدی. سبز یعنی امن و وصل!'),
-  _TourStep('home.features', 0, 'خانه', Icons.lock_rounded, 'ویژگی‌ها', 'رمزنگاری امن، سرعت بالا و بدون محدودیت؛ سه قدرت اصلی NEXORA.', mood: CatMood.happy),
-  _TourStep('home.server', 0, 'خانه', Icons.storage_rounded, 'کارت کانفیگ و سرور', 'روی این کارت بزن تا کانفیگ یا لوکیشن مورد علاقه‌ات رو عوض کنی. کانفیگ نداری؟ لمسش کن تا دریافت بشه.'),
-  _TourStep('home.connect', 0, 'خانه', Icons.power_settings_new_rounded, 'کره و سوئیچ اتصال', 'سوئیچ رو بکش تا وصل بشی. همین! بعد از اتصال، مسیر سبز روی نقشه نشون میده به کجا وصل شدی.', mood: CatMood.happy),
+  _TourStep('home.connect', 0, 'خانه', Icons.power_settings_new_rounded, 'دکمه‌ی اتصال', 'دایره رو لمس کن تا وصل بشی. هر موقع و وسط هر مرحله‌ای که بودی، دوباره لمسش کنی همون لحظه قطع میشه. بعد از اتصال، آی‌پی جدیدت و نشت‌ها رو توی «آی‌پی من» می‌بینی.', mood: CatMood.happy),
   _TourStep('home.quality', 0, 'خانه', Icons.verified_user_rounded, 'بررسی اصالت آی‌پی', 'نمره‌ی سلامت و مشخصات آی‌پی‌ات رو تست می‌کنه؛ برای آمازون و جمینای خیلی به کار میاد.'),
-  _TourStep('home.aws', 0, 'خانه', Icons.card_giftcard_rounded, 'دستیار ۱۰۰ دلار آمازون', 'آماده‌سازی خودکار و آدرس معتبر آمریکا برای ثبت‌نام بدون کارت. فقط لمسش کن!', mood: CatMood.happy),
-  // ── گذار ──
-  _TourStep(null, 3, 'Firefox', Icons.public_rounded, 'بریم سراغ Firefox!', 'خونه تموم شد. حالا با هم میریم بخش Firefox VPN؛ یه لحظه...', mood: CatMood.happy),
-  // ── Firefox ──
-  _TourStep('ff.options', 3, 'Firefox', Icons.tune_rounded, 'گزینه‌های Nexora', 'تنظیمات پیشرفته: پروکسی سیستم، رله، DNS، بکاپ و لاگ کامل.'),
-  _TourStep('ff.refresh', 3, 'Firefox', Icons.refresh_rounded, 'بروزرسانی', 'اکانت‌ها و لوکیشن‌ها رو دوباره می‌گیره و آمار رو تازه می‌کنه.'),
-  _TourStep('ff.hero', 3, 'Firefox', Icons.pets_rounded, 'Firefox Secure Connection', 'ورود Mozilla، انتخاب کشور و تست تأخیر؛ همه در یه بخش مستقل.', mood: CatMood.happy),
-  _TourStep('ff.aws', 3, 'Firefox', Icons.card_giftcard_rounded, 'دستیار آمازون', 'همون دستیار ۱۰۰ دلاری، اینجا هم دم دستته.'),
-  _TourStep('ff.ping', 3, 'Firefox', Icons.speed_rounded, 'تست پینگ', 'رادار، سریع‌ترین، میانگین و تعداد سرورهای پاسخ‌گو. پینگ زنده و رنگیه؛ سبز یعنی سریع!'),
-  _TourStep('ff.accounts', 3, 'Firefox', Icons.person_rounded, 'اکانت‌های Mozilla', 'اکانت‌هات اینجاست. هر کدوم دکمه‌ی «انتخاب» داره؛ تیکش بزنی لوکیشن‌ها باز میشن و حجم باقی‌مونده هم دیده میشه.'),
-  _TourStep('ff.signin', 3, 'Firefox', Icons.login_rounded, 'Sign In', 'اکانت داری؟ با ایمیل و پسورد وارد شو؛ کد امنیتی رو هم همین‌جا وارد می‌کنی.'),
-  _TourStep('ff.signup', 3, 'Firefox', Icons.person_add_alt_1_rounded, 'Sign Up', 'اکانت نداری؟ از اینجا یه اکانت جدید بساز.'),
-  _TourStep('ff.auto', 3, 'Firefox', Icons.autorenew_rounded, 'سوئیچ خودکار', 'روشنش کنی، وقتی حجم یه اکانت تموم بشه خودش میره سراغ اکانت بعدی. علامت «؟» توضیح کامل داره.', mood: CatMood.happy),
-  _TourStep('ff.locations', 3, 'Firefox', Icons.location_on_rounded, 'لوکیشن‌ها', 'کشورها با پرچم و پینگ رنگی. روی هر کدوم بزنی وصل میشی؛ دوباره بزنی قطع میشه. (اول یه اکانت رو انتخاب کن)'),
   // ── پایان ──
   _TourStep(null, 0, '', Icons.rocket_launch_rounded, 'تموم شد!', 'حالا همه‌چیز رو بلدی. این راهنما فقط همین یک‌بار نمایش داده میشه. برو و امن بچرخ!', mood: CatMood.happy, finale: true),
 ];
 
-/// [goTab] تب برنامه را عوض می‌کند (۰ = خانه ، ۳ = Firefox) تا تور بین دو بخش جابه‌جا شود.
+/// [goTab] تب برنامه را عوض می‌کند (۰ = خانه).
 Future<void> showNexoraIntro(BuildContext context, {required void Function(int tab) goTab, IntroAnim anim = IntroAnim.warp, Buddy buddy = Buddy.mimi}) async {
   await Navigator.of(context).push(PageRouteBuilder<void>(
     opaque: false,

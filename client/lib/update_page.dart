@@ -1,8 +1,10 @@
+import 'error_center.dart';
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'store.dart';
 import 'updater.dart';
 
 // ---------------------------------------------------------------- پیکسل‌آرت
@@ -234,7 +236,9 @@ class _PixelBar extends StatelessWidget {
 enum _U { checking, upToDate, found, downloading, downloaded, error, unsupported }
 
 class UpdatePage extends StatefulWidget {
-  const UpdatePage({super.key});
+  const UpdatePage({super.key, this.forced = false, this.autoStart = false});
+  final bool forced;
+  final bool autoStart;
 
   @override
   State<UpdatePage> createState() => _UpdatePageState();
@@ -249,6 +253,9 @@ class _UpdatePageState extends State<UpdatePage> {
   String _error = '';
   String _hint = '';
   Timer? _poll;
+  bool _autoDone = false;
+
+  bool get _auto => widget.forced || widget.autoStart;
 
   @override
   void initState() {
@@ -268,6 +275,10 @@ class _UpdatePageState extends State<UpdatePage> {
   }
 
   void _set(_U s, {String error = ''}) {
+    if (s == _U.error && error.isNotEmpty) {
+      ErrorCenter.crumb('به‌روزرسانی: $error');
+      unawaited(ErrorCenter.log('به‌روزرسانی برنامه', 'update_failed', reason: error, detail: 'مرحله: ${_s.name}\n$error'));
+    }
     if (!mounted) return;
     setState(() {
       _s = s;
@@ -312,12 +323,20 @@ class _UpdatePageState extends State<UpdatePage> {
       if (!mounted) return;
       _release = release;
       _asset = release.assetFor(_info!.abi);
-      if (!Updater.isNewer(release.tag, _info!.versionName)) {
+      if (!Updater.isNewer(release.version, _info!.versionName)) {
         _set(_U.upToDate);
+        if (widget.forced) {
+          await _UpdateGate.clear();
+          if (mounted) Navigator.of(context).maybePop();
+        }
       } else if (_asset == null) {
         _set(_U.error, error: 'فایل نصب این سیستم‌عامل در ریلیز ${release.tag} پیدا نشد');
       } else {
         _set(_U.found);
+        if (_auto && !_autoDone) {
+          _autoDone = true;
+          unawaited(_yes());
+        }
       }
     } catch (e) {
       _set(_U.error, error: _friendly(e));
@@ -360,6 +379,7 @@ class _UpdatePageState extends State<UpdatePage> {
         if (st.state == 'done') {
           _poll?.cancel();
           _set(_U.downloaded);
+          if (_auto) unawaited(_install());
         } else if (st.state == 'error') {
           _poll?.cancel();
           _set(_U.error, error: st.error == 'interrupted' ? 'دانلود نیمه‌کاره قطع شد؛ دوباره تلاش کن.' : 'دانلود ناموفق بود: ${st.error}');
@@ -396,21 +416,25 @@ class _UpdatePageState extends State<UpdatePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bg,
-      appBar: AppBar(
+    return PopScope(
+      canPop: !widget.forced,
+      child: Scaffold(
         backgroundColor: _bg,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
-        title: const Text('به‌روزرسانی', style: TextStyle(fontWeight: FontWeight.w800)),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(mainAxisSize: MainAxisSize.min, children: _content()),
+        appBar: AppBar(
+          backgroundColor: _bg,
+          elevation: 0,
+          automaticallyImplyLeading: !widget.forced,
+          iconTheme: const IconThemeData(color: Colors.white),
+          title: Text(widget.forced ? 'به‌روزرسانی اجباری' : 'به‌روزرسانی', style: const TextStyle(fontWeight: FontWeight.w800)),
+        ),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(mainAxisSize: MainAxisSize.min, children: _content()),
+              ),
             ),
           ),
         ),
@@ -439,8 +463,10 @@ class _UpdatePageState extends State<UpdatePage> {
           const SizedBox(height: 18),
           _title('Up to date!', color: _cyan),
           _fa14('شما در آخرین نسخه هستید'),
-          const SizedBox(height: 20),
-          _PixelButton(label: 'بررسی دوباره', onTap: _check),
+          if (!widget.forced) ...[
+            const SizedBox(height: 20),
+            _PixelButton(label: 'بررسی دوباره', onTap: _check),
+          ],
         ];
       case _U.found:
         final r = _release!;
@@ -454,8 +480,10 @@ class _UpdatePageState extends State<UpdatePage> {
           const SizedBox(height: 22),
           Row(children: [
             Expanded(child: _PixelButton(label: 'می‌خوام آپدیت کنم', sub: 'Yes', onTap: _yes)),
-            const SizedBox(width: 16),
-            Expanded(child: _PixelButton(label: 'نه', sub: 'No', color: const Color(0xFF3A4A78), onTap: () => Navigator.of(context).maybePop())),
+            if (!widget.forced) ...[
+              const SizedBox(width: 16),
+              Expanded(child: _PixelButton(label: 'نه', sub: 'No', color: const Color(0xFF3A4A78), onTap: () => Navigator.of(context).maybePop())),
+            ],
           ]),
         ];
       case _U.downloading:
@@ -469,13 +497,14 @@ class _UpdatePageState extends State<UpdatePage> {
           _PixelBar(percent: pct),
           _fa14('می‌تونی از برنامه خارج بشی؛ دانلود در پس‌زمینه ادامه پیدا می‌کنه و پیشرفتش تو نوتیفیکیشن معلومه.', color: const Color(0xFF8FA6CC)),
           const SizedBox(height: 14),
-          _PixelButton(
-            label: 'لغو دانلود',
-            color: const Color(0xFF3A4A78),
-            onTap: () async {
-              await Updater.cancel();
-            },
-          ),
+          if (!widget.forced)
+            _PixelButton(
+              label: 'لغو دانلود',
+              color: const Color(0xFF3A4A78),
+              onTap: () async {
+                await Updater.cancel();
+              },
+            ),
         ];
       case _U.downloaded:
         return [
@@ -553,43 +582,82 @@ Future<void> promptFinishedUpdate(BuildContext context) async {
   }
 }
 
-// ---------------------------------------------------------------- پاپ‌آپ «نسخه‌ی جدید»
+class _UpdateGate {
+  static const int graceDays = 3;
+
+  static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  static Future<void> clear() async {
+    await Store.setQuiet('upd_ver', '');
+    await Store.setQuiet('upd_first', '0');
+  }
+
+  static Future<int> dayNumber(String version) async {
+    final now = DateTime.now();
+    if (Store.getStr('upd_ver') != version) {
+      await Store.setQuiet('upd_ver', version);
+      await Store.setQuiet('upd_first', '${now.millisecondsSinceEpoch}');
+    }
+    var first = DateTime.fromMillisecondsSinceEpoch(int.tryParse(Store.getStr('upd_first')) ?? now.millisecondsSinceEpoch);
+    if (first.isAfter(now)) {
+      first = now;
+      await Store.setQuiet('upd_first', '${now.millisecondsSinceEpoch}');
+    }
+    return _day(now).difference(_day(first)).inDays + 1;
+  }
+}
 
 bool _newOpen = false;
-String _newShownTag = '';
+DateTime _lastPrompt = DateTime.fromMillisecondsSinceEpoch(0);
 
-/// موقع باز شدن برنامه: نسخه‌ی نصب‌شده با آخرین ریلیز GitHub مقایسه می‌شود؛
-/// اگر نسخه‌ی جدیدتری برای همین سیستم‌عامل (اندروید/ویندوز/مک/لینوکس) هست، پاپ‌آپ نشان می‌دهد.
-Future<void> promptNewVersion(BuildContext context) async {
+Future<void> promptNewVersion(BuildContext context, {bool resume = false}) async {
   if (!Updater.supported || _newOpen) return;
+  if (resume && DateTime.now().difference(_lastPrompt) < const Duration(minutes: 10)) return;
+  _newOpen = true;
   try {
+    if (resume && (await Updater.status()).state != 'idle') return;
     final r = await Updater.checkQuiet();
-    if (r == null || r.tag == _newShownTag || !context.mounted) return;
-    _newShownTag = r.tag;
-    _newOpen = true;
-    final info = await Updater.appInfo();
+    if (r == null) {
+      await _UpdateGate.clear();
+      return;
+    }
     if (!context.mounted) return;
+    final day = await _UpdateGate.dayNumber(r.version);
+    if (!context.mounted) return;
+    final forced = day >= _UpdateGate.graceDays;
+    final nav = Navigator.of(context, rootNavigator: true);
+    _lastPrompt = DateTime.now();
+
+    if (forced) {
+      await nav.push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => const UpdatePage(forced: true)));
+      return;
+    }
+
+    final left = _UpdateGate.graceDays - day;
     final go = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _bg,
-        shape: const RoundedRectangleBorder(side: BorderSide(color: Colors.white, width: 3)),
-        title: const Text('نسخه‌ی جدید پیدا شد', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-        content: Text(
-          'نسخه‌ی نصب‌شده: ${_fa(info.versionName)}\nنسخه‌ی جدید: ${_fa(r.version)}\n\nمی‌خوای الان به‌روزرسانی کنی؟ اطلاعات و لاگین‌هات حفظ می‌شه.',
-          style: const TextStyle(color: Color(0xFFB9CCF5), height: 1.8),
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: _bg,
+          shape: const RoundedRectangleBorder(side: BorderSide(color: Colors.white, width: 3)),
+          title: Text('اپلیکیشن بروز شد - نسخه ${_fa(r.version)}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+          content: Text(
+            'نسخه‌ی جدید آماده‌ی نصب است. اطلاعات و لاگین‌هات حفظ می‌شه.\n\nتا ${_fa(left)} روز دیگر می‌توانی «بعداً» را بزنی؛ بعد از آن به‌روزرسانی اجباری می‌شود.',
+            style: const TextStyle(color: Color(0xFFB9CCF5), height: 1.8),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('بعداً')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('بروزرسانی')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('بعداً')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('به‌روزرسانی')),
-        ],
       ),
     );
     if (go == true && context.mounted) {
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const UpdatePage()));
+      await nav.push(MaterialPageRoute<void>(builder: (_) => const UpdatePage(autoStart: true)));
     }
   } catch (_) {
-    // بررسی پس‌زمینه نباید برنامه را مختل کند
   } finally {
     _newOpen = false;
   }

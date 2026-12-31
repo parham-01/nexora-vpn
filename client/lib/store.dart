@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 final bool kFancy = false;
 
 /// نسخه‌ی نمایشی برنامه (باید با pubspec یکی باشد)؛ در پروفایل و پنل ادمین دیده می‌شود
-const String kAppVersion = '1.0.3';
+const String kAppVersion = '1.0.6';
 
 class P {
   final Color bg, card, border, text, sub, accent, accent2;
@@ -105,6 +105,12 @@ class Store {
 
   static Future<void> init() async {
     _p = await SharedPreferences.getInstance();
+    // هسته‌ی Ather از برنامه حذف شده؛ انتخاب‌ها و تنظیمات قدیمی‌اش پاک می‌شود
+    final oldEngine = _p.getString('engine');
+    if (oldEngine == 'aether' || oldEngine == 'psiphon' || oldEngine == 'psiphon_warp') await _p.setString('engine', 'auto');
+    for (final k in const ['a_auto', 'a_qr', 'a_ech', 'a_h2', 'a_frag', 'a_proto', 'a_scan', 'a_noize', 'a_ip', 'a_dns', 'a_peer', 'a_best', 'a_op_text']) {
+      await _p.remove(k);
+    }
     userName.value = (_p.getString('userName') ?? '').trim();
     if (_p.getInt('install_at') == null) await _p.setInt('install_at', DateTime.now().millisecondsSinceEpoch);
     if (_p.getBool('monthly_reset') ?? false) {
@@ -132,6 +138,13 @@ class Store {
         _custom = (jsonDecode(rawCustom) as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
       } catch (_) {}
     }
+    // آخرین مجموعه‌ی سالم کانفیگ‌های عمومی GitHub (تا تست تازه تمام شود همین‌ها می‌مانند)
+    final rawPublic = _p.getString('publicConfigs');
+    if (rawPublic != null) {
+      try {
+        _public = (jsonDecode(rawPublic) as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+      } catch (_) {}
+    }
     _merge();
     // انتخاب قبلیِ کانفیگ‌های ادمین از فایل/کش خوانده نمی‌شود (ممکن است در ادمین حذف شده باشد)؛ فقط سرور شخصی
     final raw = _p.getString('config');
@@ -153,15 +166,31 @@ class Store {
 
   static List<Map<String, dynamic>> _server = [];
   static List<Map<String, dynamic>> _custom = [];
+  static List<Map<String, dynamic>> _public = [];
   // بعد از اولین خواندنِ موفق از دیتابیس true می‌شود؛ تا آن موقع انتخاب کاربر پاک نمی‌شود
   static bool _serverLoaded = false;
 
   static List<Map<String, dynamic>> get serverConfigs => _server;
   static List<Map<String, dynamic>> get customConfigs => _custom;
+  static List<Map<String, dynamic>> get publicConfigs => _public;
   static bool isCustom(Map<String, dynamic> c) => '${c['id']}'.startsWith('custom-');
+  static bool isPublic(Map<String, dynamic> c) => '${c['id']}'.startsWith('public-');
 
   static void _merge() {
-    configs.value = [..._custom, ..._server];
+    // شخصی، بعد ادمین، بعد عمومی‌های GitHub؛ هیچ‌کدام دیگری را پاک نمی‌کند
+    configs.value = [..._custom, ..._server, ..._public];
+  }
+
+  /// مجموعه‌ی تازه‌ی کانفیگ‌های عمومی (فقط همان‌ها عوض می‌شوند و کش می‌شوند)
+  static Future<void> setPublicConfigs(List<Map<String, dynamic>> list) async {
+    _public = list.where((e) => '${e['id']}'.startsWith('public-')).toList();
+    if (_public.isEmpty) {
+      await _p.remove('publicConfigs');
+    } else {
+      await _p.setString('publicConfigs', jsonEncode(_public));
+    }
+    _merge();
+    applySelection();
   }
 
   static Future<void> addCustom(Map<String, dynamic> c) async {
@@ -281,7 +310,7 @@ class Store {
   static Future<void> setConfigs(List<Map<String, dynamic>> list) async {
     _serverLoaded = true;
     // کانفیگ‌های ادمین هرگز با پیشوند custom- نیستند؛ سرور شخصی همیشه جدا نگه داشته می‌شود
-    _server = list.where((e) => !'${e['id']}'.startsWith('default-') && !'${e['id']}'.startsWith('custom-')).toList();
+    _server = list.where((e) => !'${e['id']}'.startsWith('default-') && !'${e['id']}'.startsWith('custom-') && !'${e['id']}'.startsWith('public-')).toList();
     _merge();
     applySelection();
   }
@@ -297,13 +326,17 @@ class Store {
     onChanged?.call();
   }
 
+  /// ذخیره‌ی بی‌صدا (بدون فراخوانی onChanged / بکاپ ابری) — برای کش همگام‌سازی تنظیمات از ادمین
+  static Future<void> setQuiet(String k, String v) => _p.setString(k, v);
+  static Future<void> removeQuiet(String k) => _p.remove(k);
+
   static bool getBool(String k, bool d) => _p.getBool(k) ?? d;
   static Future<void> setBool(String k, bool v) async {
     await _p.setBool(k, v);
     onChanged?.call();
   }
 
-  static String get serverId => _p.getString('serverId') ?? '';
+  static String get serverId => '';
   static Future<void> setServerId(String v) => _p.setString('serverId', v);
 
   static Future<void> setTheme(ThemeMode m) async {
@@ -323,11 +356,25 @@ class Store {
   static Future<void> clearCache() async {
     await _p.remove('config');
     await _p.remove('configs');
+    await _p.remove('publicConfigs');
     _server = [];
+    _public = [];
     _merge();
     config.value = null;
     applySelection();
   }
+
+  /// «تونل شخصی» (تونل DNS + مسیر امن DNS) — پیش‌فرض خاموش
+  /// beta73: روش V2rayNG برای xray همیشه فعال است (دیگر کلید روشن/خاموش ندارد) و برای همه‌ی کانفیگ‌ها
+  /// (سرور، شخصی، فایل، دستی) یکسان اعمال می‌شود: کانفیگ خام هسته، بدون پینگ قبل از اتصال.
+  static bool get v2rayngCore => true;
+  static String get dialMode => _p.getString('dial_mode') ?? 'oob.0';
+  /// «اتصال فوری مثل V2rayNG»: به‌محض بالا آمدن هسته متصل حساب می‌شود (همیشه فعال)
+  static bool get quickConnect => true;
+  static bool get locTick => _p.getBool('f_loc_tick') ?? false;
+  static bool get geoFix => _p.getBool('f_geo_fix') ?? false;
+  /// مثل Parham Ray: تونل شخصی (DoH، فرگمنت، تأیید آی‌پی) همیشه خاموش است و تنظیم راه‌دور/ذخیره‌شده هم اثری ندارد
+  static bool get personalTunnel => false;
 
   static bool get stealth => _p.getBool('stealth_fragment') ?? true;
   static Future<void> setStealth(bool v) => _p.setBool('stealth_fragment', v);

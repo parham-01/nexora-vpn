@@ -9,24 +9,29 @@ import 'package:flutter/services.dart';
 import 'api.dart';
 import 'app_tunnel.dart';
 import 'tunnel_page.dart';
+import 'engines_page.dart';
+import 'error_center.dart';
 import 'cloud_backup.dart';
 import 'config_import.dart';
 import 'aws_assistant.dart';
 import 'connect_fx.dart';
-import 'connect_glass.dart';
+import 'home_nexora.dart';
 import 'sim_env.dart';
 import 'connect_globe.dart';
-import 'dot_map.dart';
+import 'my_ip_page.dart';
+import 'world_map.dart';
 import 'geo_atlas.dart';
 import 'fx_backdrop.dart';
 import 'nexora_logo.dart';
 import 'store.dart';
 import 'traffic_card.dart';
+import 'notices.dart';
+import 'notices_page.dart';
+import 'pool_tester.dart';
+import 'public_configs.dart';
 import 'update_page.dart';
 import 'vpn_service.dart';
 import 'xray_config.dart';
-import 'firefox/firefox_page.dart';
-import 'firefox/firefox_service.dart';
 import 'widgets.dart';
 
 part 'desktop_ui.dart';
@@ -34,6 +39,7 @@ part 'desktop_ui.dart';
 const String telegramUrl = 'https://t.me/parham_ste01';
 
 void snack(BuildContext c, String m) {
+  ErrorCenter.crumb('پیام به کاربر: $m');
   ScaffoldMessenger.of(c).hideCurrentSnackBar();
   ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating));
 }
@@ -306,6 +312,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     homeConnectRequest.addListener(_onHomeConnectReq);
+    Notices.rev.addListener(_onNotices);
     Tour.launch = (anim, buddy) async {
       if (!mounted) return;
       _go(0);
@@ -325,18 +332,27 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         }
         if (!mounted) return;
       }
+      Notices.start(); // اعلان‌های ادمین (و بررسی آپدیت برای زنگ بالای صفحه)
       await promptFinishedUpdate(context);
-      await Future<void>.delayed(const Duration(seconds: 4));
-      if (mounted) unawaited(promptNewVersion(context));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted) return;
+      await promptNewVersion(context);
+      if (mounted) unawaited(promptNoticePopup(context));
     });
     _boot();
   }
 
   void _onHomeConnectReq() => _go(0);
 
+  // اعلان تازه با «نمایش پاپ‌آپ» رسید
+  void _onNotices() {
+    if (mounted) unawaited(promptNoticePopup(context));
+  }
+
   @override
   void dispose() {
     homeConnectRequest.removeListener(_onHomeConnectReq);
+    Notices.rev.removeListener(_onNotices);
     Tour.launch = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -344,12 +360,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) promptFinishedUpdate(context);
+    if (state == AppLifecycleState.resumed && mounted) {
+      promptFinishedUpdate(context);
+      promptNewVersion(context, resume: true);
+      unawaited(Notices.refresh());
+    }
   }
 
   Future<void> _boot() async {
     await VpnService.I.init();
+    PoolTester.start();
+    PublicConfigs.start();
     unawaited(GeoAtlas.preload());
+    unawaited(WorldMapStore.preload());
     if (Store.getBool('autoConnect', false)) {
       try {
         await Api.sync().timeout(const Duration(seconds: 8));
@@ -362,7 +385,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (!mounted) return;
       if (r != null) {
         _logConnFail('خانه / اتصال خودکار هنگام باز شدن برنامه', r);
-        snack(context, _errText(r));
+        nxNotifyConnectFail(r);
       } else {
         _logConnOk('خانه / اتصال خودکار هنگام باز شدن برنامه');
         if (Store.getBool('notif', true)) showConnPopup(context);
@@ -383,23 +406,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               : HomePage(openSettings: () => Navigator.push(context, adaptiveRoute((_) => const SettingsPage())))),
       const SizedBox.shrink(),
       _seen.contains(2) ? TickerMode(enabled: _i == 2, child: const InfoPage()) : const SizedBox.shrink(),
-      _seen.contains(3) ? TickerMode(enabled: _i == 3, child: const FirefoxPage()) : const SizedBox.shrink(),
+      const SizedBox.shrink(),
+      _seen.contains(4) ? TickerMode(enabled: _i == 4, child: const MyIpPage()) : const SizedBox.shrink(),
     ]);
     return Scaffold(
       backgroundColor: p.bg,
       extendBody: false,
       body: AppBg(
         child: Stack(children: [
-          if (_i == 0 && !desk) Positioned.fill(child: NexoraFxBackdrop(style: FxStyle.home, accent: p.accent, accent2: p.accent2)),
-          if (_i == 0 && !desk)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ValueListenableBuilder<VpnStatus>(
-                  valueListenable: VpnService.I.status,
-                  builder: (_, st, __) => DotMapHero(on: st.phase == Phase.on, busy: st.phase == Phase.connecting),
-                ),
-              ),
-            ),
+          if (_i == 0) const Positioned.fill(child: NxBackdrop()),
+          if (_i == 0 && !desk) const Positioned.fill(child: NxBarsFx()),
           Positioned.fill(child: wide
             ? Row(children: [
                 DesktopSidebar(index: _i, onTap: _go),
@@ -414,7 +430,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             : SafeArea(bottom: false, child: pages)),
         ]),
       ),
-      bottomNavigationBar: wide ? null : Container(color: p.bg, child: NavBar(index: _i, onTap: _go)),
+      bottomNavigationBar: wide ? null : Container(color: _i == 0 ? kNxBg2 : p.bg, child: NavBar(index: _i, onTap: _go)),
     );
   }
 }
@@ -427,22 +443,7 @@ String _coreLog() {
   return '\n' + (t.length > 160 ? t.substring(t.length - 160) : t);
 }
 
-String _errText(String r) {
-  switch (r) {
-    case 'busy':
-      return 'در حال اتصال...';
-    case 'cancelled':
-      return 'اتصال لغو شد';
-    case 'permission':
-      return 'دسترسی VPN داده نشد';
-    case 'no_config':
-    case 'no_valid_ping':
-    case 'server_dns':
-      return 'سرور در دسترس نیست؛ کمی بعد دوباره تلاش کن';
-    default:
-      return 'اتصال برقرار نشد؛ دوباره تلاش کن';
-  }
-}
+String _errText(String r) => ErrorCenter.brief(r, engine: VpnService.I.lastEngine);
 
 void _logConnOk(String area) {
   if (SimEnv.active) return;
@@ -454,7 +455,7 @@ void _logConnOk(String area) {
       if (c != null) target = v.targetLabel(c);
     } catch (_) {}
   }
-  unawaited(Api.logError(area, 'ok', detail: v.attemptLog.join('\n'), config: target, reason: 'اتصال با موفقیت برقرار شد'));
+  unawaited(Api.logError(area, 'ok', detail: v.attemptLog.join('\n'), config: target, reason: 'اتصال با موفقیت برقرار شد', engine: v.lastEngine, core: v.lastCoreLog, ms: v.lastConnMs));
 }
 
 void _logConnFail(String area, String r) {
@@ -476,7 +477,7 @@ void _logConnFail(String area, String r) {
     buf.writeln('خروجی هسته:');
     buf.writeln(lines.sublist(lines.length > 6 ? lines.length - 6 : 0).join('\n'));
   }
-  unawaited(Api.logError(area, r, detail: buf.toString(), config: target, reason: connReasonFa(r)));
+  unawaited(Api.logError(area, r, detail: buf.toString(), config: target, reason: connReasonFa(r), engine: v.lastEngine, core: v.lastCoreLog.isNotEmpty ? v.lastCoreLog : v.lastError, ms: v.lastConnMs));
 }
 
 class HomePage extends StatefulWidget {
@@ -496,59 +497,43 @@ class _HomePageState extends State<HomePage> {
     final my = ++_rf;
     setState(() => _loading = true);
     final ok = await Api.sync();
-    if (!ok && mounted && my == _rf) snack(context, 'دریافت از سرور ناموفق بود؛ کانفیگ‌های ذخیره‌شده استفاده می‌شوند');
+    if (!ok && mounted && my == _rf) ErrorCenter.fail('خانه / دریافت از سرور', 'sync_failed', msg: 'دریافت از سرور ناموفق بود • کانفیگ‌های ذخیره‌شده استفاده می‌شوند', detail: Api.lastSyncError);
     if (mounted && my == _rf) setState(() => _loading = false);
   }
 
   void _openLocations(int tab) {
+    return;
     showLocationsSheet(context, tab);
   }
 
   Future<void> _toggle(bool on) async {
     final v = VpnService.I;
     if (on) {
-      try {
-        await FirefoxService.I.refresh();
-        if (FirefoxService.I.isOn) await FirefoxService.I.disconnect();
-      } catch (_) {
-        if (FirefoxService.I.isOn) await FirefoxService.I.disconnect();
-      }
       if (!mounted) return;
       final r = await ConnectGlobe.run(context, v.connect, _errText);
       if (!mounted) return;
       if (r != null) {
         _logConnFail('خانه / دکمه‌ی اتصال', r);
-        snack(context, _errText(r));
+        nxNotifyConnectFail(r);
       } else {
         _logConnOk('خانه / دکمه‌ی اتصال');
         if (Store.getBool('notif', true)) showConnPopup(context);
       }
     } else {
-      if (Store.confirmDisconnect) {
-        if (!mounted) return;
-        final ok = await showDialog<bool>(
-          context: context,
-          builder: (ctx) {
-            final p = P.of(ctx);
-            return Directionality(
-              textDirection: TextDirection.rtl,
-              child: AlertDialog(
-                backgroundColor: p.card,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-                title: Text('قطع اتصال؟', style: TextStyle(color: p.text, fontSize: 17, fontWeight: FontWeight.w800)),
-                content: Text('اتصال VPN قطع می‌شود.', style: TextStyle(color: p.sub, fontSize: 14)),
-                actions: [
-                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('ادامه‌ی اتصال', style: TextStyle(color: p.sub))),
-                  FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.redAccent), onPressed: () => Navigator.pop(ctx, true), child: const Text('قطع کن')),
-                ],
-              ),
-            );
-          },
-        );
-        if (ok != true) return;
-      }
-      await v.disconnect();
+      // قطع فوری: با یک لمس خاموش می‌شود (بدون پنجره‌ی تأیید)
+      await v.hardDisconnect();
     }
+  }
+
+  /// لمس دایره: وصل شو / قطع کن؛ وسط مراحل اتصال (ساخت تونل، برقراری اتصال، تست پینگ) هم قطع می‌کند.
+  Future<void> _tapCircle() async {
+    final v = VpnService.I;
+    final ph = v.status.value.phase;
+    if (ph == Phase.connecting || v.isConnecting) {
+      await v.hardDisconnect();
+      return;
+    }
+    await _toggle(ph != Phase.on);
   }
 
   late final ValueNotifier<Phase> _phase = ValueNotifier(VpnService.I.status.value.phase);
@@ -564,8 +549,8 @@ class _HomePageState extends State<HomePage> {
     await Future<void>.delayed(const Duration(milliseconds: 350));
     if (!mounted) return;
     final v = VpnService.I;
-    if (v.status.value.phase == Phase.connecting) return;
-    if (v.status.value.phase == Phase.on) await v.disconnect();
+    // سرور قبلی کامل قطع می‌شود (حتی اگر وسط اتصال باشد) و مراحل اتصال از اول برای سرور جدید اجرا می‌شود
+    if (v.status.value.phase != Phase.off || v.isConnecting) await v.hardDisconnect();
     if (!mounted) return;
     await _toggle(true);
   }
@@ -812,7 +797,7 @@ class _HomePageState extends State<HomePage> {
                       children: [
                         Text('بررسی اصالت و سلامت آی‌پی', style: TextStyle(color: p.text, fontSize: 13.5, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 2),
-                        Text(on ? 'تست نمره تقلب، نوع مسکونی و نشت ویژه آمازون و جمینای' : 'تست نمره سلامت و مشخصات آی‌پی اینترنت فعلی', style: TextStyle(color: p.sub, fontSize: 11)),
+                        Text(on ? 'تست نمره تقلب، نوع آی‌پی و سلامت اتصال' : 'تست نمره سلامت و مشخصات آی‌پی اینترنت فعلی', style: TextStyle(color: p.sub, fontSize: 11)),
                       ],
                     ),
                   ),
@@ -878,16 +863,8 @@ class _HomePageState extends State<HomePage> {
           ),
         );
 
-        if (!wide) {
+        {
           const green = Color(0xFF29E07F);
-          final heroColor = on && VpnService.I.health.value == 2 ? const Color(0xFFFF5A5F) : on ? green : busy ? const Color(0xFFFFC53D) : p.accent2;
-          final hero = SizedBox(
-            height: 230,
-            child: Stack(alignment: Alignment.center, children: [
-              Positioned.fill(child: IgnorePointer(child: _Halo(color: heroColor, strong: on || busy))),
-            ]),
-          );
-
           String hms(int t) => '${(t ~/ 3600).toString().padLeft(2, '0')}:${((t % 3600) ~/ 60).toString().padLeft(2, '0')}:${(t % 60).toString().padLeft(2, '0')}';
           final statusTitle = ValueListenableBuilder<int>(
             valueListenable: VpnService.I.health,
@@ -901,7 +878,7 @@ class _HomePageState extends State<HomePage> {
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 260),
                     child: Text(
-                      bad ? 'اتصال ناپایدار' : chk ? 'در حال بررسی اتصال…' : on ? 'متصل شدی' : busy ? 'در حال اتصال…' : 'متصل نیستی',
+                      bad ? 'اتصال ناپایدار' : chk ? 'در حال بررسی اتصال…' : on ? 'متصل شدی' : busy ? 'در حال برقراری اتصال…' : 'متصل نیستی',
                       key: ValueKey('$ph$hl'),
                       style: TextStyle(color: bad ? red : on ? green : p.text, fontSize: 30, fontWeight: FontWeight.w800),
                     ),
@@ -1014,44 +991,40 @@ class _HomePageState extends State<HomePage> {
             ]),
           );
 
-          return Stack(children: [
-            Positioned.fill(child: RefreshIndicator(
+          final circle = (MediaQuery.sizeOf(context).width * 0.62).clamp(210.0, 270.0).toDouble();
+          return RefreshIndicator(
             onRefresh: _refetch,
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
               cacheExtent: 2400,
-              padding: const EdgeInsets.fromLTRB(18, 4, 18, 16),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               children: [
-                top,
-                _Reveal(0, hero),
-                _Reveal(1, TourTarget('home.status', statusTitle)),
-                const SizedBox(height: 26),
-                _Reveal(2, TourTarget('home.connect', Center(child: SlideSwitch(on: on, busy: busy, onChanged: _toggle)))),
-                const SizedBox(height: 6),
-                _Reveal(3, infoCard),
-                _Reveal(4, TourTarget('home.quality', qualityButton)),
-                _Reveal(5, TourTarget('home.aws', awsAssistantButton)),
+                NxHeader(openSettings: widget.openSettings, onBell: () => Navigator.push(context, adaptiveRoute((_) => const NoticesPage()))),
+                const SizedBox(height: 14),
+                Center(
+                  child: TourTarget(
+                    'home.connect',
+                    AnimatedBuilder(
+                      animation: VpnService.I.verifyListenable,
+                      builder: (_, __) {
+                        final v = VpnService.I;
+                        final eff = (ph == Phase.on && v.health.value != 2 && !v.verified) ? Phase.connecting : ph;
+                        return NxConnectCircle(phase: eff, size: circle, onTap: _tapCircle);
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                TourTarget('home.status', NxStatusPill(phase: ph)),
+                const NxTunnelStatus(),
+                const SizedBox(height: 22),
+                const NxStatsRow(),
+                const SizedBox(height: 12),
+                TourTarget('home.quality', qualityButton),
               ],
             ),
-          )),
-            const Positioned.fill(child: ConnectGlassOverlay()),
-          ]);
+          );
         }
-        return Stack(children: [
-        Positioned.fill(child: ListView(
-          padding: const EdgeInsets.fromLTRB(28, 22, 28, 24),
-          children: [
-            _Reveal(0, brandBlock),
-            const SizedBox(height: 26),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(flex: 5, child: Column(children: [_Reveal(2, TourTarget('home.connect', connect)), TourTarget('home.state', state)])),
-              const SizedBox(width: 24),
-              Expanded(flex: 4, child: Column(children: [_Reveal(1, TourTarget('home.server', server)), const SizedBox(height: 14), _Reveal(4, TourTarget('home.quality', qualityButton)), _Reveal(5, TourTarget('home.aws', awsAssistantButton))])),
-            ]),
-          ],
-        )),
-        const Positioned.fill(child: ConnectGlassOverlay()),
-        ]);
       },
     );
   }
@@ -1129,26 +1102,21 @@ class _Reveal extends StatelessWidget {
   }
 }
 
-Future<void> showLocationsSheet(BuildContext context, int tab) => showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-        child: SizedBox(height: MediaQuery.sizeOf(context).height * 0.9, child: LocationsPage(initialTab: tab, sheet: true)),
-      ),
-    );
+Future<void> showLocationsSheet(BuildContext context, int tab) async {}
 
 class LocationsPage extends StatefulWidget {
   final int initialTab;
   final bool sheet;
-  const LocationsPage({super.key, this.initialTab = 1, this.sheet = false});
+  final bool embedded; // تب «Servers» داخل Shell
+  final VoidCallback? onPicked; // بعد از انتخاب سرور (فقط حالت تب)
+  const LocationsPage({super.key, this.initialTab = 1, this.sheet = false, this.embedded = false, this.onPicked});
 
   @override
   State<LocationsPage> createState() => _LocationsPageState();
 }
 
 class _LocationsPageState extends State<LocationsPage> {
+  final Set<String> _openGroups = {};
   final Map<String, int> _ms = {};
   final Set<String> _rowPinging = {};
   bool _pinging = false;
@@ -1167,10 +1135,24 @@ class _LocationsPageState extends State<LocationsPage> {
       final raw = Store.getStr('favServers');
       if (raw.isNotEmpty) _favs = (jsonDecode(raw) as List).map((e) => '$e').toSet();
     } catch (_) {}
+    VpnService.I.status.addListener(_onConnChanged);
+    Store.config.addListener(_onConnChanged);
+  }
+
+  void _onConnChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// شناسه‌ی لوکیشنی که الان واقعاً به آن وصل هستیم (اتصال دستی یا خودکار)
+  String get _connId {
+    if (VpnService.I.status.value.phase != Phase.on) return '';
+    return '${Store.config.value?['id'] ?? ''}';
   }
 
   @override
   void dispose() {
+    VpnService.I.status.removeListener(_onConnChanged);
+    Store.config.removeListener(_onConnChanged);
     _searchCtl.dispose();
     super.dispose();
   }
@@ -1291,7 +1273,7 @@ class _LocationsPageState extends State<LocationsPage> {
       setState(() => _pinging = false);
       if (r != null && r != 'cancelled' && r != 'no_valid_ping') {
         _logConnFail('لیست سرورها / تست پینگ و اتصال', r);
-        snack(context, _errText(r));
+        nxNotifyConnectFail(r);
       }
     }
   }
@@ -1302,21 +1284,45 @@ class _LocationsPageState extends State<LocationsPage> {
     if (mounted) {
       setState(() => _busy = false);
       if (!ok) unawaited(Api.logError('لیست سرورها / به‌روزرسانی', 'sync_failed', detail: Api.lastSyncError));
-      snack(context, ok ? 'لیست به‌روز شد (${Store.configs.value.length} کانفیگ)' : 'سرور در دسترس نیست؛ کمی بعد دوباره تلاش کن');
+      if (ok) {
+      snack(context, 'لیست به‌روز شد (${Store.configs.value.length} کانفیگ)');
+    } else {
+      ErrorCenter.banner(Api.lastSyncKind == 'db' ? 'به‌روزرسانی ناموفق • دیتابیس جواب نداد (SQL را در Supabase اجرا کن)' : 'به‌روزرسانی ناموفق • سرور در دسترس نیست');
+    }
+    }
+  }
+
+  void _leave({bool all = false}) {
+    if (widget.embedded) {
+      widget.onPicked?.call();
+      return;
+    }
+    if (all) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    } else {
+      Navigator.pop(context);
     }
   }
 
   Future<void> _choose(String id, String label, {bool connect = false}) async {
+    final live = VpnService.I.status.value.phase != Phase.off || VpnService.I.isConnecting;
+    final prev = Store.serverId;
     await Store.setServerId(id);
     Store.applySelection();
     if (!mounted) return;
+    if (live && (prev != id || connect)) {
+      // وصل بودیم یا وسط اتصال: سرور قبلی کامل قطع می‌شود و مراحل اتصال برای سرور جدید از اول اجرا می‌شود
+      _leave(all: true);
+      homeConnectRequest.value++;
+      return;
+    }
     if (connect) {
-      Navigator.of(context).popUntil((r) => r.isFirst);
+      _leave(all: true);
       homeConnectRequest.value++;
       return;
     }
     snack(context, 'انتخاب شد: $label');
-    Navigator.pop(context);
+    _leave();
   }
 
   void _addCustomConfig(BuildContext context, {Map<String, dynamic>? edit}) {
@@ -1381,9 +1387,13 @@ class _LocationsPageState extends State<LocationsPage> {
                       label: const Text('انتخاب فایل'),
                       onPressed: () async {
                         Navigator.pop(ctx);
-                        await importFromFileFlow(context, onDone: () {
+                        final nAdded = await importFromFileFlow(context, onDone: () {
                           if (mounted) setState(() {});
                         });
+                        if (nAdded > 0 && mounted) {
+                          Navigator.of(context).popUntil((r) => r.isFirst);
+                          homeConnectRequest.value++;
+                        }
                       },
                     ),
                   if (edit == null)
@@ -1392,9 +1402,13 @@ class _LocationsPageState extends State<LocationsPage> {
                       label: const Text('ورود دستی'),
                       onPressed: () async {
                         Navigator.pop(ctx);
-                        await importManualFlow(context, onDone: () {
+                        final nAdded = await importManualFlow(context, onDone: () {
                           if (mounted) setState(() {});
                         });
+                        if (nAdded > 0 && mounted) {
+                          Navigator.of(context).popUntil((r) => r.isFirst);
+                          homeConnectRequest.value++;
+                        }
                       },
                     ),
                 ],
@@ -1416,21 +1430,25 @@ class _LocationsPageState extends State<LocationsPage> {
                   found = linksFromContent(text);
                 }
                 if (found.isEmpty) {
-                  snack(context, 'لینک کانفیگ نامعتبر است');
+                  ErrorCenter.fail('لیست سرورها / افزودن کانفیگ', 'bad_link', msg: 'کانفیگ اضافه نشد • لینک نامعتبر است');
                   return;
                 }
                 if (found.length > 1 || found.first != text) {
                   final n = await addLinks(found);
                   if (ctx.mounted) Navigator.pop(ctx);
                   if (mounted) setState(() {});
-                  snack(context, n > 0 ? '$n کانفیگ اضافه شد' : 'این کانفیگ‌ها قبلا اضافه شده‌اند');
+                  snack(context, n > 0 ? '$n کانفیگ اضافه شد • در حال اتصال…' : 'این کانفیگ‌ها قبلا اضافه شده‌اند');
+                  if (n > 0 && mounted) {
+                    Navigator.of(context).popUntil((r) => r.isFirst);
+                    homeConnectRequest.value++;
+                  }
                   return;
                 }
                 text = found.first;
               }
               final info = parseLink(text);
-              if (info.outbound == null) {
-                snack(context, 'لینک کانفیگ نامعتبر است');
+              if (info.outbound == null && !(info.engine == 'xray' && VpnService.I.canNativeParse(text))) {
+                ErrorCenter.fail('لیست سرورها / افزودن کانفیگ', 'bad_link', msg: 'کانفیگ اضافه نشد • لینک نامعتبر است');
                 return;
               }
               final typed = nameCtl.text.trim();
@@ -1469,8 +1487,13 @@ class _LocationsPageState extends State<LocationsPage> {
               }
               if (ctx.mounted) Navigator.pop(ctx);
               if (mounted) setState(() {});
-              snack(context, edit == null ? 'کانفیگ اضافه و انتخاب شد' : 'کانفیگ ویرایش شد');
+              snack(context, edit == null ? 'کانفیگ اضافه شد • در حال اتصال…' : 'کانفیگ ویرایش شد');
               if (edit != null) _ms.remove('${edit['id']}');
+              // مثل V2rayNG: کانفیگ که اضافه شد همان لحظه انتخاب و وصل می‌شود
+              if (edit == null && mounted) {
+                Navigator.of(context).popUntil((r) => r.isFirst);
+                homeConnectRequest.value++;
+              }
             },
             child: Text(edit == null ? 'افزودن و انتخاب' : 'ذخیره'),
           ),
@@ -1563,15 +1586,16 @@ class _LocationsPageState extends State<LocationsPage> {
                   ]),
                 ),
               ),
-              GestureDetector(
-                onTap: () => Navigator.maybePop(context),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: p.card),
-                  child: Icon(Icons.close_rounded, color: p.sub, size: 22),
+              if (!widget.embedded)
+                GestureDetector(
+                  onTap: () => Navigator.maybePop(context),
+                  child: Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: p.card),
+                    child: Icon(Icons.close_rounded, color: p.sub, size: 22),
+                  ),
                 ),
-              ),
             ]),
           ),
           const SizedBox(height: 14),
@@ -1658,17 +1682,23 @@ class _LocationsPageState extends State<LocationsPage> {
         ),
       );
 
-  Widget _goBtn(P p, VoidCallback onTap) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          width: 38,
-          height: 38,
-          margin: const EdgeInsets.only(right: 4),
-          decoration: BoxDecoration(shape: BoxShape.circle, color: p.accent.withOpacity(0.16)),
-          child: Icon(Icons.bolt_rounded, color: p.accent2, size: 21),
-        ),
-      );
+  /// رعد و برق سمت چپ هر کانفیگ: فقط پینگ همان یک کانفیگ را می‌گیرد
+  Widget _pingBtn(P p, Map<String, dynamic> c) {
+    final busy = _rowPinging.contains('${c['id']}');
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: busy ? null : () => _pingOne(c),
+      child: Container(
+        width: 38,
+        height: 38,
+        margin: const EdgeInsets.only(right: 4),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: p.accent.withOpacity(0.16)),
+        child: busy
+            ? Padding(padding: const EdgeInsets.all(10), child: CircularProgressIndicator(strokeWidth: 2.2, color: p.accent2))
+            : Icon(Icons.bolt_rounded, color: p.accent2, size: 21),
+      ),
+    );
+  }
 
   Widget _autoRow(P p, String sid) {
     final sel = sid.isEmpty || sid.startsWith('loc:');
@@ -1694,7 +1724,6 @@ class _LocationsPageState extends State<LocationsPage> {
             ]),
           ),
           if (sel) Icon(Icons.check_rounded, color: p.accent2, size: 26),
-          _goBtn(p, () => _choose('', 'خودکار', connect: true)),
         ]),
       ),
     );
@@ -1706,7 +1735,8 @@ class _LocationsPageState extends State<LocationsPage> {
     final v = _ms[id];
     final timedOut = v != null && !Api.validPing(v);
     final fav = _favs.contains(id);
-    final sel = sid == id;
+    final conn = Store.locTick && _connId == id;
+    final sel = sid == id || conn;
     return _rowShell(
       p,
       selected: sel,
@@ -1743,8 +1773,11 @@ class _LocationsPageState extends State<LocationsPage> {
             onTap: () => _pingOne(c),
             child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), child: _pingText(p, id)),
           ),
-          if (sel) Icon(Icons.check_rounded, color: p.accent2, size: 24),
-          _goBtn(p, () => _choose(id, cfgTitle(c), connect: true)),
+          if (conn)
+            const Icon(Icons.check_circle_rounded, color: Color(0xFF29E07F), size: 26)
+          else if (sel)
+            Icon(Icons.check_rounded, color: p.accent2, size: 24),
+          _pingBtn(p, c),
         ]),
       ),
     );
@@ -1824,8 +1857,40 @@ class _LocationsPageState extends State<LocationsPage> {
                       if (shown.isEmpty) {
                         children.add(_empty(p, _tab == 'fav' ? 'هنوز علاقه‌مندی‌ای نداری؛ روی یک لوکیشن نگه دار' : 'موردی پیدا نشد'));
                       } else {
+                        final groups = <String, List<Map<String, dynamic>>>{};
                         for (final c in shown) {
-                          children.add(_cfgRow(p, c, sid));
+                          final key = '${c['country'] ?? ''}'.isEmpty ? '#${c['id']}' : '${c['country']}';
+                          groups.putIfAbsent(key, () => []).add(c);
+                        }
+                        for (final g in groups.entries) {
+                          if (g.value.length < 2) {
+                            children.add(_cfgRow(p, g.value.first, sid));
+                            continue;
+                          }
+                          final open = _query.isNotEmpty || _openGroups.contains(g.key);
+                          children.add(_rowShell(
+                            p,
+                            selected: g.value.any((c) => '${c['id']}' == sid),
+                            onTap: () => setState(() => _openGroups.contains(g.key) ? _openGroups.remove(g.key) : _openGroups.add(g.key)),
+                            child: Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Row(children: [
+                                Icon(open ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_right_rounded, color: p.accent2, size: 28),
+                                const SizedBox(width: 8),
+                                Text(flagOf('${g.value.first['code'] ?? ''}'), style: const TextStyle(fontSize: 24)),
+                                const SizedBox(width: 10),
+                                Expanded(child: Text(g.key, textDirection: TextDirection.rtl, style: TextStyle(color: p.text, fontSize: 15, fontWeight: FontWeight.w700))),
+                                Text('${g.value.length}', style: TextStyle(color: p.sub)),
+                              ]),
+                            ),
+                          ));
+                          if (open) {
+                            for (final c in g.value) {
+                              final proto = '${c['link']}'.split('://').first.toUpperCase();
+                              children.add(Padding(padding: const EdgeInsets.only(right: 34, top: 2), child: Text(proto, textDirection: TextDirection.ltr, style: TextStyle(color: p.sub, fontSize: 11))));
+                              children.add(_cfgRow(p, c, sid));
+                            }
+                          }
                         }
                       }
                     }
@@ -2209,6 +2274,8 @@ class _ConnPopupState extends State<ConnPopup> {
                     Text(g == null ? '🌐' : g.flag, style: const TextStyle(fontSize: 22)),
                     const SizedBox(width: 8),
                     Text(g == null ? 'در حال تشخیص لوکیشن...' : g.country, style: TextStyle(color: p.text, fontSize: 15, fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 10),
+                    const _LivePing(),
                   ]),
                 ),
               ),
@@ -2449,6 +2516,19 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _ft(IconData ic, Color col, String t, String sub, String key, {bool def = false}) => STile(
+        icon: ic,
+        iconColor: col,
+        title: t,
+        subtitle: sub,
+        trailing: SToggle(
+            value: Store.getBool(key, def),
+            onChanged: (v) async {
+              await Store.setBool(key, v);
+              setState(() {});
+            }),
+      );
+
   @override
   Widget build(BuildContext context) {
     final p = P.of(context);
@@ -2456,16 +2536,6 @@ class _SettingsPageState extends State<SettingsPage> {
       _profile(p),
       const SSection('کانفیگ و اتصال'),
       SCard(children: [
-        ValueListenableBuilder<Map<String, dynamic>?>(
-          valueListenable: Store.config,
-          builder: (context, cfg, _) => STile(
-            icon: Icons.storage_rounded,
-            iconColor: const Color(0xFF3D7BFF),
-            title: cfg == null ? 'کانفیگ' : cfgTitle(cfg),
-            subtitle: cfg != null && '${cfg['expires']}'.isNotEmpty ? 'اعتبار: ${cfg['expires']}' : 'دریافت نشده',
-            onTap: () => Navigator.push(context, adaptiveRoute((_) => const LocationsPage(initialTab: 1))),
-          ),
-        ),
         STile(
           icon: Icons.bolt_rounded,
           iconColor: const Color(0xFFFFA726),
@@ -2490,15 +2560,21 @@ class _SettingsPageState extends State<SettingsPage> {
           },
         ),
         STile(
-          icon: Icons.public_rounded,
-          iconColor: const Color(0xFF00A3BF),
-          title: 'انتخاب سرور دلخواه',
-          subtitle: _serverLabel(),
+          icon: Icons.memory_rounded,
+          iconColor: const Color(0xFF30D158),
+          title: 'هسته‌ها',
+          subtitle: 'خودکار، Xray، Direct و ...',
+          value: Store.getStr('engine') == 'direct' ? 'Direct' : (Store.getStr('engine').isEmpty || Store.getStr('engine') == 'auto') ? 'خودکار' : 'Xray',
           onTap: () async {
-            await Navigator.push(context, adaptiveRoute((_) => const LocationsPage()));
+            await Navigator.push(context, adaptiveRoute((_) => const EnginesPage()));
             if (mounted) setState(() {});
           },
         ),
+      ]),
+      const SSection('ویژگی‌های جدید'),
+      SCard(children: [
+        _ft(Icons.check_circle_rounded, const Color(0xFF29E07F), 'تیک لوکیشن متصل', 'نمایش تیک سبز کنار لوکیشنی که الان به آن وصل هستی', 'f_loc_tick'),
+        _ft(Icons.public_rounded, const Color(0xFF33B5FF), 'اصلاح نمایش «موقعیت جدید»', 'اگر IP خروجی هنوز ایران بود، کشور لوکیشن متصل نشان داده شود', 'f_geo_fix'),
       ]),
       const SSection('عمومی'),
       SCard(children: [
@@ -2520,6 +2596,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 await Store.setBool('notif', v);
                 setState(() {});
               }),
+        ),
+        STile(
+          icon: Icons.campaign_rounded,
+          iconColor: const Color(0xFFFF7A59),
+          title: 'اعلان‌ها',
+          subtitle: 'پیام‌های ادمین و آپدیت برنامه',
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            const NoticeBadgeText(),
+            Icon(Icons.chevron_left_rounded, color: P.of(context).sub, size: 28),
+          ]),
+          onTap: () => Navigator.push(context, adaptiveRoute((_) => const NoticesPage())),
         ),
         STile(
           icon: Icons.system_update_rounded,
@@ -2694,7 +2781,18 @@ class _AdvancedPageState extends State<AdvancedPage> {
     return SettingsScaffold(title: 'تنظیمات پیشرفته', children: [
       const SSection('اتصال و امنیت'),
       SCard(children: [
-        _sw(Icons.security_rounded, Colors.amberAccent, 'حالت ضد فیلترینگ شدید (Stealth Fragment)', 'تکه‌تکه کردن پکت‌های TLS برای عبور از سد همراه اول و ایرانسل', 'stealth_fragment', true),
+        _sw(Icons.security_rounded, Colors.amberAccent, 'ضد فیلتر Nexora', 'فرگمنت finalMask و تغییر ClientHello؛ اگر وصل نشد، کانفیگ خام امتحان می‌شود', 'stealth_fragment', true),
+        STile(
+          icon: Icons.shuffle_rounded,
+          iconColor: const Color(0xFFB388FF),
+          title: 'Dial Mode (اندروید)',
+          subtitle: '${Store.dialMode} • برای تغییر لمس کنید',
+          onTap: () async {
+            final next = kDialModes[(kDialModes.indexOf(Store.dialMode) + 1) % kDialModes.length];
+            await Store.setStr('dial_mode', next);
+            setState(() {});
+          },
+        ),
         _sw(Icons.access_time_filled_rounded, const Color(0xFF29E07F), 'همگام‌سازی خودکار منطقه زمانی ویندوز (Auto-Timezone)', 'تنظیم خودکار ساعت ویندوز با لوکیشن سرور برای دور زدن فیلترهای ضد تقلب آمازون و جمینای', 'auto_timezone_sync', true),
         STile(
           icon: Icons.alt_route_rounded,
@@ -2782,6 +2880,7 @@ class _AdvancedPageState extends State<AdvancedPage> {
       ]),
       const SSection('ظاهر و عملکرد'),
       SCard(children: [
+        _sw(Icons.autorenew_rounded, const Color(0xFF29E07F), 'اتصال مجدد خودکار', 'اگر اتصال بدون دستور شما پرید، خودکار دوباره وصل می‌شود (حداکثر ۳ بار در ۱۰ دقیقه). با دکمه‌ی قطع داخل برنامه قطع می‌شود؛ اگر با دکمه‌ی نوتیفیکیشن قطع می‌کنی این گزینه را خاموش کن', 'keep_alive', true),
         _sw(Icons.vibration_rounded, const Color(0xFF8E5BFF), 'لرزش هنگام اتصال و قطع', 'با وصل یا قطع شدن VPN، دستگاه یک بار می‌لرزد (موبایل)', 'haptic', true),
         STile(
           icon: Icons.palette_rounded,
@@ -2883,7 +2982,7 @@ class InfoPage extends StatelessWidget {
             const SizedBox(height: 10),
             Text('NEXORA VPN', style: TextStyle(color: p.text, fontSize: 28, fontWeight: FontWeight.w700)),
             const SizedBox(height: 2),
-            Text('Version 1.0.3', style: TextStyle(color: p.sub, fontSize: 13)),
+            Text('Version 1.0.6', style: TextStyle(color: p.sub, fontSize: 13)),
           ]),
         ),
         const SizedBox(height: 18),
@@ -2996,7 +3095,7 @@ class PrivacyPage extends StatelessWidget {
               color: p.accent2.withOpacity(0.10),
               border: Border.all(color: p.accent2.withOpacity(0.35)),
             ),
-            child: Text('Version 1.0.3', style: TextStyle(color: p.accent2, fontSize: 12.5, fontWeight: FontWeight.w700)),
+            child: Text('Version 1.0.6', style: TextStyle(color: p.accent2, fontSize: 12.5, fontWeight: FontWeight.w700)),
           ),
         ),
       ),
@@ -3143,6 +3242,8 @@ class ConnInfoPage extends StatelessWidget {
                 ]),
                 const SizedBox(height: 12),
                 Text('${g?.flag ?? '🌐'} ${g?.country ?? 'در حال تشخیص لوکیشن...'}', style: TextStyle(color: p.text, fontSize: 20, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 10),
+                const _LivePing(),
               ]),
             ),
           ),
@@ -3434,7 +3535,7 @@ class _ProfilePageState extends State<ProfilePage> {
               ]),
             ),
             const SizedBox(height: 8),
-            Text('این کد کلید بکاپ توست: نام، ظاهر پروفایل، تنظیمات (عمومی و پیشرفته)، سرورهای شخصی و اکانت‌های Firefox. هر کسی کد را داشته باشد می‌تواند آن‌ها را بازیابی کند.',
+            Text('این کد کلید بکاپ توست: نام، ظاهر پروفایل، تنظیمات (عمومی و پیشرفته) و سرورهای شخصی. هر کسی کد را داشته باشد می‌تواند آن‌ها را بازیابی کند.',
                 style: TextStyle(color: p.sub, fontSize: 12, height: 1.7)),
             const SizedBox(height: 12),
             Row(children: [
@@ -3670,4 +3771,40 @@ class _SpinPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SpinPainter o) => o.t != t;
+}
+
+
+/// نمایش زمان پاسخ واقعی لوکیشن متصل (میلی‌ثانیه). با یک لمس دوباره سنجیده می‌شود.
+class _LivePing extends StatelessWidget {
+  const _LivePing();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = P.of(context);
+    return ValueListenableBuilder<int>(
+      valueListenable: VpnService.I.connectedMs,
+      builder: (context, ms, _) {
+        final ok = Api.validPing(ms);
+        final col = !ok ? p.sub : (ms < 150 ? const Color(0xFF29E07F) : (ms < 400 ? const Color(0xFFFFC857) : const Color(0xFFFF7A59)));
+        return GestureDetector(
+          onTap: () => VpnService.I.measureConnected(silent: true),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: col.withOpacity(0.14), borderRadius: BorderRadius.circular(20), border: Border.all(color: col.withOpacity(0.5))),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.speed_rounded, size: 15, color: col),
+                const SizedBox(width: 5),
+                if (ms == 0)
+                  SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: col))
+                else
+                  Text(ok ? '$ms ms' : '—', style: TextStyle(color: col, fontSize: 13, fontWeight: FontWeight.w800)),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
