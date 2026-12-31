@@ -35,24 +35,13 @@ class P {
     Color(0xFF0098D8),
   );
 
-  static const palettes = <String, P>{
-    'blue': dark,
-    'purple': P(Color(0xFF0D061F), Color(0xFF1B0F38), Color(0xFF5B2EE5), Colors.white, Color(0xFFB9A6E8), Color(0xFF9B6BFF), Color(0xFFFF4D9D)),
-    'emerald': P(Color(0xFF02140E), Color(0xFF06281C), Color(0xFF0E7A55), Colors.white, Color(0xFF8FD8BE), Color(0xFF12C98A), Color(0xFF2BF0A5)),
-    'crimson': P(Color(0xFF170409), Color(0xFF2B0A14), Color(0xFF8F1D3A), Colors.white, Color(0xFFE8A6B8), Color(0xFFFF3B5C), Color(0xFFFF8A3D)),
-    'gold': P(Color(0xFF171106), Color(0xFF2B2010), Color(0xFF8A6A1F), Colors.white, Color(0xFFE8D29A), Color(0xFFFFC043), Color(0xFFFFE08A)),
-    'mono': P(Color(0xFF050505), Color(0xFF141414), Color(0xFF3A3A3A), Colors.white, Color(0xFFAAAAAA), Color(0xFFFFFFFF), Color(0xFFBBBBBB)),
-  };
-  static const themeLabels = <String, String>{'blue':'آبی نکسورا','purple':'بنفش نئونی','emerald':'سبز زمردی','crimson':'قرمز','gold':'طلایی','mono':'مشکی'};
-  static P get current => palettes[Store.themeName.value] ?? dark;
   static P of(BuildContext c) =>
-      Theme.of(c).brightness == Brightness.dark ? current : light;
+      Theme.of(c).brightness == Brightness.dark ? dark : light;
 }
 
 class Store {
   static late SharedPreferences _p;
   static final ValueNotifier<ThemeMode> themeMode = ValueNotifier(ThemeMode.dark);
-  static final ValueNotifier<String> themeName = ValueNotifier('blue');
   static final ValueNotifier<Map<String, dynamic>?> config = ValueNotifier(null);
   static final ValueNotifier<bool> fetched = ValueNotifier(false);
   // «بهینه‌سازی برنامه» پیش‌فرض روشن است (اندروید، ویندوز، مک و لینوکس)
@@ -135,7 +124,6 @@ class Store {
     firstRun = !(_p.getBool('introSeen') ?? false);
     // کلید جدید lite3: مقدار قدیمی (lite2) نادیده گرفته می‌شود تا همه‌ی دستگاه‌ها یک‌بار با «روشن» شروع کنند
     lite.value = _p.getBool('lite3') ?? true;
-    themeName.value = P.palettes.containsKey(_p.getString('theme_name')) ? _p.getString('theme_name')! : 'blue';
     final t = _p.getString('theme') ?? 'dark';
     themeMode.value = t == 'light'
         ? ThemeMode.light
@@ -348,15 +336,8 @@ class Store {
     onChanged?.call();
   }
 
-  static String get serverId => _p.getString('serverId') ?? '';
+  static String get serverId => '';
   static Future<void> setServerId(String v) => _p.setString('serverId', v);
-
-  static Future<void> setThemeName(String n) async {
-    if (!P.palettes.containsKey(n)) return;
-    themeName.value = n;
-    await _p.setString('theme_name', n);
-    onChanged?.call();
-  }
 
   static Future<void> setTheme(ThemeMode m) async {
     themeMode.value = m;
@@ -408,7 +389,7 @@ class Store {
   static Future<void> setAutoTimezoneSync(bool v) => _p.setBool('auto_timezone_sync', v);
 
   static Future<void> resetSettings() async {
-    for (final k in ['autoConnect', 'notif', 'battery', 'system', 'advNotif', 'serverId', 'theme', 'lite2', 'lite3', 'stealth_fragment', 'upstream_proxy', 'upstream_proxy_on', 'auto_timezone_sync', 'confirm_disconnect', 'auto_switch_speed', 'disconnect_warn', 'low_battery', 'notif_shortcut', 'emergency_mode', 'auto_off_h', 'usage_alert_mb', 'share_name', 'haptic', 'show_traffic', 'remind_h', 'total_cap_gb', 'monthly_reset', 'st_reset_at', 'dns_choice', 'block_quic', 'block_torrent', 'block_stun', 'mux_on']) {
+    for (final k in ['autoConnect', 'notif', 'battery', 'system', 'advNotif', 'serverId', 'theme', 'lite2', 'lite3', 'stealth_fragment', 'upstream_proxy', 'upstream_proxy_on', 'auto_timezone_sync', 'confirm_disconnect', 'auto_off_h', 'usage_alert_mb', 'share_name', 'haptic', 'show_traffic', 'remind_h', 'total_cap_gb', 'monthly_reset', 'st_reset_at', 'dns_choice', 'block_quic', 'block_torrent', 'block_stun', 'mux_on']) {
       await _p.remove(k);
     }
     themeMode.value = ThemeMode.dark;

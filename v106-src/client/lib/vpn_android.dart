@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 import 'app_tunnel.dart';
 import 'direct_engine.dart';
-import 'store.dart';
 import 'xray_config.dart';
 
 typedef AndroidStatusCb = void Function(String state, int up, int down, int upSpeed, int downSpeed, String duration);
@@ -117,7 +116,7 @@ class AndroidVpn {
         blockedApps: null,
         bypassSubnets: null,
         proxyOnly: false,
-        notificationDisconnectButtonName: Store.getBool('notif_shortcut', true) ? 'قطع اتصال' : '',
+        notificationDisconnectButtonName: 'قطع اتصال',
       );
       return true;
     } catch (e) {
@@ -245,7 +244,7 @@ class AndroidVpn {
       proxyOnly: false,
       blockedApps: blocked,
       bypassSubnets: <String>[],
-      notificationDisconnectButtonName: Store.getBool('notif_shortcut', true) ? 'قطع اتصال' : '',
+      notificationDisconnectButtonName: 'قطع اتصال',
     );
     return true;
   }

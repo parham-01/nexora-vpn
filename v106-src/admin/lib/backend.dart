@@ -1947,12 +1947,6 @@ class Client {
   }
 
   // حذف واقعی و تأییدشده: اگر ردیفی حذف نشد (مثلاً کلید service_role نیست) خطا می‌دهد تا کانفیگ بی‌صدا برنگردد
-  Future<void> insertConfigs(List<Map<String, dynamic>> rows) async {
-    for (var i = 0; i < rows.length; i += 100) {
-      await _rest('POST', 'configs', body: rows.sublist(i, min(i + 100, rows.length)), extra: {'prefer': 'return=minimal'});
-    }
-  }
-
   Future<void> _deleteConfig(String id) async {
     try {
       final n = await _rest('POST', 'rpc/admin_delete_config', body: {'p_id': id});

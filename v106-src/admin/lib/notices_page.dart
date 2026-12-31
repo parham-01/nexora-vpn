@@ -444,7 +444,7 @@ class _NoticesAdminPageState extends State<NoticesAdminPage> {
         ),
         if (_fileLocal.isNotEmpty || _fileUrl.text.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
-          TextField(controller: _fileName, enabled: !_busy, textDirection: TextDirection.ltr, decoration: inputDeco('نام نمایشی فایل', hint: 'NEXORA-1.0.5.apk', icon: Icons.badge_outlined)),
+          TextField(controller: _fileName, enabled: !_busy, textDirection: TextDirection.ltr, decoration: inputDeco('نام نمایشی فایل', hint: 'NEXORA-1.0.6.apk', icon: Icons.badge_outlined)),
         ],
 
         _label('دکمه‌ی لینک‌دار (اختیاری)'),

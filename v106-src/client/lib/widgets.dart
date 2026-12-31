@@ -1065,8 +1065,7 @@ class STile extends StatelessWidget {
   final String? value; // متن کنار فلش (مثل «فارسی»)
   final Widget? trailing;
   final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  const STile({super.key, required this.icon, required this.title, this.iconColor, this.subtitle, this.value, this.trailing, this.onTap, this.onLongPress});
+  const STile({super.key, required this.icon, required this.title, this.iconColor, this.subtitle, this.value, this.trailing, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1081,7 +1080,6 @@ class STile extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Directionality(

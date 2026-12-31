@@ -622,10 +622,6 @@ Future<void> promptNewVersion(BuildContext context, {bool resume = false}) async
       return;
     }
     if (!context.mounted) return;
-    if (Store.getStr('upd_notified') != r.version) {
-      await Store.setQuiet('upd_notified', r.version);
-      ErrorCenter.banner('آپدیت جدید آمد • نسخه ${r.version}', error: false, seconds: 8);
-    }
     final day = await _UpdateGate.dayNumber(r.version);
     if (!context.mounted) return;
     final forced = day >= _UpdateGate.graceDays;
@@ -646,7 +642,7 @@ Future<void> promptNewVersion(BuildContext context, {bool resume = false}) async
         child: AlertDialog(
           backgroundColor: _bg,
           shape: const RoundedRectangleBorder(side: BorderSide(color: Colors.white, width: 3)),
-          title: Text('آپدیت جدید آمد - نسخه ${_fa(r.version)}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+          title: Text('اپلیکیشن بروز شد - نسخه ${_fa(r.version)}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
           content: Text(
             'نسخه‌ی جدید آماده‌ی نصب است. اطلاعات و لاگین‌هات حفظ می‌شه.\n\nتا ${_fa(left)} روز دیگر می‌توانی «بعداً» را بزنی؛ بعد از آن به‌روزرسانی اجباری می‌شود.',
             style: const TextStyle(color: Color(0xFFB9CCF5), height: 1.8),

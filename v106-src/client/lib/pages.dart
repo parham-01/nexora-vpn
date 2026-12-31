@@ -369,8 +369,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   Future<void> _boot() async {
     await VpnService.I.init();
-    // v1.0.6: تست/دریافت کانفیگ عمومی روی نت کاربر انجام نمی‌شود؛ ادمین از پنل خودش اجرا می‌کند.
-    // PoolTester/PublicConfigs عمداً شروع نمی‌شوند.
+    PoolTester.start();
+    PublicConfigs.start();
     unawaited(GeoAtlas.preload());
     unawaited(WorldMapStore.preload());
     if (Store.getBool('autoConnect', false)) {
@@ -1117,9 +1117,6 @@ class LocationsPage extends StatefulWidget {
 
 class _LocationsPageState extends State<LocationsPage> {
   final Set<String> _openGroups = {};
-  Timer? _holdTimer;
-  String _holdKey = '';
-  double _holdProgress = 0;
   final Map<String, int> _ms = {};
   final Set<String> _rowPinging = {};
   bool _pinging = false;
@@ -1246,7 +1243,7 @@ class _LocationsPageState extends State<LocationsPage> {
       final firstBudget = Duration(seconds: list.length * 16 + 30);
       final alive = List<Map<String, dynamic>>.from(list);
       alive.sort((a, b) => list.indexOf(a).compareTo(list.indexOf(b)));
-      await runPass(alive, 20, true).timeout(firstBudget, onTimeout: () {});
+      await runPass(alive, 1, true).timeout(firstBudget, onTimeout: () {});
       if (!ctl.cancelRequested && best == null) {
         final failed = [for (final c in list) if (!Api.validPing(_ms['${c['id']}'] ?? -1)) c];
         if (failed.isNotEmpty) {
@@ -1305,46 +1302,6 @@ class _LocationsPageState extends State<LocationsPage> {
     } else {
       Navigator.pop(context);
     }
-  }
-
-  void _folderHoldStart(String key, List<Map<String, dynamic>> items) {
-    _holdTimer?.cancel();
-    setState(() { _holdKey = key; _holdProgress = 0; });
-    final sw = Stopwatch()..start();
-    _holdTimer = Timer.periodic(const Duration(milliseconds: 50), (t) {
-      if (!mounted) { t.cancel(); return; }
-      final v = sw.elapsedMilliseconds / 3000;
-      setState(() => _holdProgress = v.clamp(0, 1));
-      if (v >= 1) { t.cancel(); HapticFeedback.heavyImpact(); _folderSheet(key, items); }
-    });
-  }
-  void _folderHoldEnd() { _holdTimer?.cancel(); if (mounted) setState(() { _holdKey = ''; _holdProgress = 0; }); }
-
-  Future<void> _folderSheet(String key, List<Map<String, dynamic>> items) async {
-    final p = P.of(context);
-    final code = '${items.first['code'] ?? ''}'.toUpperCase();
-    final locId = 'loc:${code.length == 2 ? code : key}';
-    await showModalBottomSheet<void>(
-      context: context, backgroundColor: p.card,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => Directionality(textDirection: TextDirection.rtl, child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 30),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('${flagOf(code)} $key', style: TextStyle(color: p.text, fontSize: 20, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 6),
-          Text('${items.length} کانفیگ در این پوشه', style: TextStyle(color: p.sub)),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: p.accent, minimumSize: const Size(0, 54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
-            icon: const Icon(Icons.done_all_rounded), label: Text('انتخاب همه کانفیگ‌های $key', style: const TextStyle(fontWeight: FontWeight.w900)),
-            onPressed: () { Navigator.pop(ctx); _choose(locId, 'همه کانفیگ‌های $key'); },
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(icon: const Icon(Icons.bolt_rounded), label: const Text('تست همه'), onPressed: () { Navigator.pop(ctx); _pingAll(); }),
-        ]),
-      )),
-    );
-    _folderHoldEnd();
   }
 
   Future<void> _choose(String id, String label, {bool connect = false}) async {
@@ -1915,13 +1872,7 @@ class _LocationsPageState extends State<LocationsPage> {
                             p,
                             selected: g.value.any((c) => '${c['id']}' == sid),
                             onTap: () => setState(() => _openGroups.contains(g.key) ? _openGroups.remove(g.key) : _openGroups.add(g.key)),
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onLongPressStart: (_) => _folderHoldStart(g.key, g.value),
-                              onLongPressEnd: (_) { if (_holdProgress < 1) _folderHoldEnd(); },
-                              onLongPressCancel: _folderHoldEnd,
-                              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                            Directionality(
+                            child: Directionality(
                               textDirection: TextDirection.ltr,
                               child: Row(children: [
                                 Icon(open ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_right_rounded, color: p.accent2, size: 28),
@@ -1930,9 +1881,6 @@ class _LocationsPageState extends State<LocationsPage> {
                                 const SizedBox(width: 10),
                                 Expanded(child: Text(g.key, textDirection: TextDirection.rtl, style: TextStyle(color: p.text, fontSize: 15, fontWeight: FontWeight.w700))),
                                 Text('${g.value.length}', style: TextStyle(color: p.sub)),
-                              ]),
-                            ),
-                              if (_holdKey == g.key) Padding(padding: const EdgeInsets.only(top: 8), child: LinearProgressIndicator(value: _holdProgress, color: p.accent2, backgroundColor: p.border.withOpacity(0.3), borderRadius: BorderRadius.circular(8))),
                               ]),
                             ),
                           ));
@@ -2589,30 +2537,6 @@ class _SettingsPageState extends State<SettingsPage> {
       const SSection('کانفیگ و اتصال'),
       SCard(children: [
         STile(
-          icon: Icons.swap_horiz_rounded,
-          iconColor: const Color(0xFF29E07F),
-          title: 'تغییر خودکار سرور هنگام افت سرعت',
-          subtitle: 'اگر سرعت/پینگ اتصال افت کرد، خودکار به بهترین سرور بعدی وصل می‌شود',
-          trailing: SToggle(
-              value: Store.getBool('auto_switch_speed', true),
-              onChanged: (v) async {
-                await Store.setBool('auto_switch_speed', v);
-                setState(() {});
-              }),
-        ),
-        STile(
-          icon: Icons.warning_amber_rounded,
-          iconColor: const Color(0xFFFF453A),
-          title: 'هشدار قطع اتصال',
-          subtitle: 'اگر اتصال ناگهانی قطع شد، با اعلان هشدار داده می‌شود',
-          trailing: SToggle(
-              value: Store.getBool('disconnect_warn', true),
-              onChanged: (v) async {
-                await Store.setBool('disconnect_warn', v);
-                setState(() {});
-              }),
-        ),
-        STile(
           icon: Icons.bolt_rounded,
           iconColor: const Color(0xFFFFA726),
           title: 'اتصال خودکار',
@@ -2692,47 +2616,10 @@ class _SettingsPageState extends State<SettingsPage> {
           onTap: () => Navigator.push(context, adaptiveRoute((_) => const UpdatePage())),
         ),
         STile(
-          icon: Icons.battery_saver_rounded,
-          iconColor: const Color(0xFF30D158),
-          title: 'مصرف باتری کم',
-          subtitle: 'بررسی‌های پس‌زمینه کمتر و افکت‌ها سبک‌تر می‌شوند تا باتری کمتر مصرف شود',
-          trailing: SToggle(
-              value: Store.getBool('low_battery', false),
-              onChanged: (v) async {
-                await Store.setBool('low_battery', v);
-                if (v) await Store.setLite(true);
-                setState(() {});
-              }),
-        ),
-        STile(
-          icon: Icons.notifications_active_rounded,
-          iconColor: const Color(0xFF33B5FF),
-          title: 'میانبر سریع در نوار اعلان',
-          subtitle: 'دکمه‌ی قطع اتصال در اعلان VPN برای قطع سریع بدون باز کردن برنامه',
-          trailing: SToggle(
-              value: Store.getBool('notif_shortcut', true),
-              onChanged: (v) async {
-                await Store.setBool('notif_shortcut', v);
-                setState(() {});
-              }),
-        ),
-        STile(
           icon: Icons.tune_rounded,
           iconColor: const Color(0xFF8E8E93),
           title: 'تنظیمات پیشرفته',
           onTap: () => Navigator.push(context, adaptiveRoute((_) => const AdvancedPage())),
-        ),
-        STile(
-          icon: Icons.emergency_rounded,
-          iconColor: const Color(0xFFFF453A),
-          title: 'حالت اضطراری',
-          subtitle: 'اگر همه‌ی سرورها افتادند، پشت سر هم تلاش می‌شود تا اتصال برقرار شود',
-          trailing: SToggle(
-              value: Store.getBool('emergency_mode', true),
-              onChanged: (v) async {
-                await Store.setBool('emergency_mode', v);
-                setState(() {});
-              }),
         ),
       ]),
     ]);
@@ -2875,37 +2762,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
     );
   }
 
-  Future<void> _pickTheme(BuildContext context) async {
-    final p = P.of(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.card,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('تم رنگی', style: TextStyle(color: p.text, fontSize: 19, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 14),
-            Wrap(spacing: 12, runSpacing: 12, children: [
-              for (final e in P.palettes.entries)
-                GestureDetector(
-                  onTap: () async { await Store.setThemeName(e.key); if (ctx.mounted) Navigator.pop(ctx); if (mounted) setState(() {}); },
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Container(width: 58, height: 58, decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [e.value.accent, e.value.accent2]), border: Border.all(color: Store.themeName.value == e.key ? Colors.white : p.border, width: Store.themeName.value == e.key ? 3 : 1)),
-                      child: Store.themeName.value == e.key ? const Icon(Icons.check_rounded, color: Colors.white) : null),
-                    const SizedBox(height: 6),
-                    Text(P.themeLabels[e.key] ?? e.key, style: TextStyle(color: p.text, fontSize: 12, fontWeight: FontWeight.w700)),
-                  ]),
-                ),
-            ]),
-          ]),
-        ),
-      ),
-    );
-  }
-
   Future<void> _copyDiag() async {
     final up = Store.statUp, down = Store.statDown;
     final txt = [
@@ -3030,9 +2886,8 @@ class _AdvancedPageState extends State<AdvancedPage> {
           icon: Icons.palette_rounded,
           iconColor: Colors.pinkAccent,
           title: 'تم برنامه',
-          subtitle: 'تم رنگی: ${P.themeLabels[Store.themeName.value] ?? ''} • روشن/تاریک با نگه‌داشتن',
-          onTap: () => _pickTheme(context),
-          onLongPress: () {
+          subtitle: 'تغییر ظاهر برنامه',
+          onTap: () {
             final m = Store.themeMode.value;
             Store.setTheme(m == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark);
           },
@@ -3127,7 +2982,7 @@ class InfoPage extends StatelessWidget {
             const SizedBox(height: 10),
             Text('NEXORA VPN', style: TextStyle(color: p.text, fontSize: 28, fontWeight: FontWeight.w700)),
             const SizedBox(height: 2),
-            Text('Version 1.0.5', style: TextStyle(color: p.sub, fontSize: 13)),
+            Text('Version 1.0.6', style: TextStyle(color: p.sub, fontSize: 13)),
           ]),
         ),
         const SizedBox(height: 18),
@@ -3240,7 +3095,7 @@ class PrivacyPage extends StatelessWidget {
               color: p.accent2.withOpacity(0.10),
               border: Border.all(color: p.accent2.withOpacity(0.35)),
             ),
-            child: Text('Version 1.0.5', style: TextStyle(color: p.accent2, fontSize: 12.5, fontWeight: FontWeight.w700)),
+            child: Text('Version 1.0.6', style: TextStyle(color: p.accent2, fontSize: 12.5, fontWeight: FontWeight.w700)),
           ),
         ),
       ),

@@ -1,5 +1,5 @@
 #ifndef AppVer
-#define AppVer "1.0.5"
+#define AppVer "1.0.6"
 #endif
 #ifndef AppExe
 #define AppExe "parham_client.exe"

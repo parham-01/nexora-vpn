@@ -19,7 +19,7 @@ Future<void> main() async {
 }
 
 ThemeData _theme(Brightness b) {
-  final p = b == Brightness.dark ? P.current : P.light;
+  final p = b == Brightness.dark ? P.dark : P.light;
   return ThemeData(
     brightness: b,
     useMaterial3: true,
@@ -43,9 +43,7 @@ class App extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<String>(
-      valueListenable: Store.themeName,
-      builder: (context, _, __) => ValueListenableBuilder<ThemeMode>(
+    return ValueListenableBuilder<ThemeMode>(
       valueListenable: Store.themeMode,
       builder: (context, mode, _) => MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -66,7 +64,6 @@ class App extends StatelessWidget {
           return ErrorBannerHost(child: ScrollLockGuard(child: inner ?? const SizedBox.shrink()));
         },
         home: const SplashGate(),
-      ),
       ),
     );
   }

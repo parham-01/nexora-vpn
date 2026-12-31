@@ -5,7 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' show AppExitResponse;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show HapticFeedback, MethodChannel;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'api.dart';
 import 'cores.dart';
@@ -13,7 +13,6 @@ import 'remote_settings.dart';
 import 'direct_engine.dart';
 import 'singbox_config.dart';
 import 'dns_tunnel.dart';
-import 'error_center.dart';
 import 'personal_tunnel.dart';
 import 'ping_cache.dart';
 import 'store.dart';
@@ -127,14 +126,11 @@ class VpnService with WidgetsBindingObserver {
 
   /// اتصال مجدد خودکار وقتی اتصال بدون درخواست کاربر پرید (قابل خاموش‌شدن از تنظیمات)
   bool get _keepAlive => Store.getBool('keep_alive', true);
-  bool get _emergency => Store.getBool('emergency_mode', true);
-  bool get _lowBattery => Store.getBool('low_battery', false);
-  bool _stopRequested = false;
 
   bool _canRecover() {
     final now = DateTime.now();
     _recoverAt.removeWhere((t) => now.difference(t).inMinutes >= 10);
-    return _emergency || _recoverAt.length < 3;
+    return _recoverAt.length < 3;
   }
   final ValueNotifier<int> homeRev = ValueNotifier(0);
 
@@ -153,67 +149,6 @@ class VpnService with WidgetsBindingObserver {
 
   Timer? _healthT;
   int _healthFails = 0;
-  Timer? _speedT;
-  int _baseMs = 0;
-  int _slowChecks = 0;
-  int _peakDown = 0;
-  DateTime? _lastSwitchAt;
-  DateTime? _lastWarnAt;
-  bool _switching = false;
-
-  /// هشدار قطع اتصال ناگهانی (نه قطع دستی): بنر بالای صفحه + یادداشت خانه + ویبره، حداکثر هر ۳۰ ثانیه.
-  void _warnDisconnect(String why) {
-    if (!Store.getBool('disconnect_warn', true)) return;
-    final now = DateTime.now();
-    if (_lastWarnAt != null && now.difference(_lastWarnAt!).inSeconds < 30) return;
-    _lastWarnAt = now;
-    note.value = '⚠️ اتصال قطع شد؛ $why';
-    ErrorCenter.banner('⚠️ هشدار: اتصال VPN قطع شد', seconds: 8);
-    if (Store.getBool('haptic', true)) HapticFeedback.heavyImpact();
-    _alog('هشدار قطع اتصال: $why');
-  }
-
-  /// تغییر خودکار سرور هنگام افت سرعت: هر ۱۵ ثانیه پینگ واقعی تونل سنجیده می‌شود؛
-  /// اگر دو بار پشت‌سرهم خیلی بدتر از خط مبنای همین اتصال شد (و سرعت دانلود هم نسبت به اوج افت کرده بود
-  /// یا پینگ خیلی بالا بود)، به بهترین سرور بعدی وصل می‌شود. کول‌داون ۵ دقیقه‌ای جلوی جابه‌جایی پی‌درپی را می‌گیرد.
-  Future<void> _speedCheck() async {
-    if (_switching || _recovering || _connecting || !_reported || status.value.phase != Phase.on) return;
-    if (!Store.getBool('auto_switch_speed', true)) return;
-    if (status.value.seconds < 45) return;
-    final d = await _oneTunnelDelay();
-    if (!_reported || status.value.phase != Phase.on) return;
-    if (d <= 0) return; // قطعی کامل را مسیر سلامت/اتصال مجدد مدیریت می‌کند
-    if (_baseMs == 0 || d < _baseMs) _baseMs = d;
-    final st = status.value;
-    if (st.downSpeed > _peakDown) _peakDown = st.downSpeed;
-    final pingBad = d >= 600 && d >= _baseMs * 3;
-    final speedBad = _peakDown > 512 * 1024 && st.downSpeed < _peakDown ~/ 10;
-    if (pingBad && (speedBad || d >= 1000)) {
-      _slowChecks++;
-    } else {
-      _slowChecks = 0;
-      return;
-    }
-    if (_slowChecks < 2) return;
-    final now = DateTime.now();
-    if (_lastSwitchAt != null && now.difference(_lastSwitchAt!).inMinutes < 5) return;
-    _lastSwitchAt = now;
-    _slowChecks = 0;
-    _switching = true;
-    note.value = 'سرعت اتصال افت کرد؛ در حال تغییر خودکار سرور...';
-    ErrorCenter.banner('سرعت افت کرد؛ تغییر خودکار سرور...', error: false, seconds: 6);
-    _alog('تغییر خودکار سرور به‌خاطر افت سرعت (پینگ ${d}ms، مبنا ${_baseMs}ms)');
-    try {
-      await _stopCore();
-      _afterDisconnected();
-      await Future.delayed(const Duration(milliseconds: 400));
-      await connect(); // بهترین مسیر/سریع‌ترین کانفیگ با تست موازی
-    } catch (_) {
-    } finally {
-      _switching = false;
-    }
-  }
-
   bool _reported = false;
   bool _connectSent = false;
   bool _connecting = false;
@@ -281,7 +216,7 @@ class VpnService with WidgetsBindingObserver {
     _ready = true;
     if (SimEnv.active) {
       Store.configs.addListener(_cfgChanged);
-      _cfgTimer = Timer.periodic(const Duration(seconds: 3), (t) { if (_lowBattery && t.tick % 5 != 0) return; Api.pollConfigs(); });
+      _cfgTimer = Timer.periodic(const Duration(seconds: 3), (_) => Api.pollConfigs());
       return;
     }
     WidgetsBinding.instance.addObserver(this);
@@ -290,19 +225,11 @@ class VpnService with WidgetsBindingObserver {
     pingCacheAt ??= pingCache.newestAt;
     pingCacheRev.value++;
     Store.configs.addListener(_cfgChanged);
-    _cfgTimer = Timer.periodic(const Duration(seconds: 3), (t) { if (_lowBattery && t.tick % 5 != 0) return; Api.pollConfigs(); });
+    _cfgTimer = Timer.periodic(const Duration(seconds: 3), (_) => Api.pollConfigs());
     unawaited(Cores.refresh());
-    Timer.periodic(const Duration(seconds: 45), (t) { if (_lowBattery && t.tick % 4 != 0) return; Cores.refresh(); });
+    Timer.periodic(const Duration(seconds: 45), (_) => Cores.refresh());
     RemoteSettings.start(); // تنظیمات همگام‌شده از اپ ادمین (کلید عمومی تونل، DoH، ...) بی‌صدا
     if (Platform.isAndroid) {
-      // میانبر سریع نوار اعلان: دکمه‌ی قطع در نوتیفیکیشن foreground پلاگین هست؛
-      // سمت بومی می‌تواند با کانال nexora/quick و متد toggle همین اتصال/قطع را صدا بزند.
-      const MethodChannel('nexora/quick').setMethodCallHandler((call) async {
-        if (call.method == 'toggle') {
-          if (status.value.phase == Phase.on || _connecting) { await hardDisconnect(); } else { await connect(); }
-        }
-        return null;
-      });
       await _android.init(_onAndroid);
     } else if (_desktop) {
       unawaited(_cleanupDesktopStartup());
@@ -455,7 +382,6 @@ class VpnService with WidgetsBindingObserver {
         unawaited(_recover('هسته‌ی اتصال ناگهانی بسته شد'));
         return;
       }
-      if (_reported && status.value.phase == Phase.on && !_cancel) _warnDisconnect('هسته‌ی اتصال ناگهانی بسته شد');
       _afterDisconnected();
     }
   }
@@ -464,7 +390,6 @@ class VpnService with WidgetsBindingObserver {
   Future<void> _recover(String why) async {
     if (_recovering) return;
     _recovering = true;
-    _warnDisconnect(why);
     _recoverAt.add(DateTime.now());
     try {
       await _stopCore();
@@ -499,7 +424,6 @@ class VpnService with WidgetsBindingObserver {
     if (_keepAlive && _canRecover() && !_cancel) {
       unawaited(_recover('پردازش هسته بسته شد'));
     } else {
-      if (!_cancel && _reported) _warnDisconnect('پردازش هسته بسته شد');
       _stopWindowsState();
     }
   }
@@ -616,7 +540,7 @@ class VpnService with WidgetsBindingObserver {
     _healthFails = g == null ? 1 : 0;
     health.value = 1;
     _healthT?.cancel();
-    _healthT = Timer.periodic(Duration(seconds: _lowBattery ? 60 : 25), (_) async {
+    _healthT = Timer.periodic(const Duration(seconds: 25), (_) async {
       if (!_reported || status.value.phase != Phase.on) return;
       final r = await Api.geo(proxy: exitProxy, attempts: 1);
       if (!_reported) return;
@@ -632,11 +556,6 @@ class VpnService with WidgetsBindingObserver {
         if (geo.value == null) geo.value = r;
       }
     });
-    _baseMs = 0;
-    _slowChecks = 0;
-    _peakDown = 0;
-    _speedT?.cancel();
-    _speedT = Timer.periodic(Duration(seconds: _lowBattery ? 45 : 15), (_) => unawaited(_speedCheck()));
     if (g == null) _retryGeo();
     await Api.event({
       'type': 'connect',
@@ -655,7 +574,7 @@ class VpnService with WidgetsBindingObserver {
     _remindDone = false;
     _capDone = false;
     if (Store.getBool('haptic', true)) HapticFeedback.mediumImpact();
-    _ping = Timer.periodic(Duration(seconds: _lowBattery ? 180 : 60), (_) {
+    _ping = Timer.periodic(const Duration(seconds: 60), (_) {
       final st = status.value;
       Api.event({'type': 'ping', 'session': _session, 'up': st.up, 'down': st.down, 'seconds': st.seconds});
       _applyLimits(st);
@@ -739,7 +658,6 @@ class VpnService with WidgetsBindingObserver {
     _ping?.cancel();
     _tick?.cancel();
     _healthT?.cancel();
-    _speedT?.cancel();
     health.value = 0;
     _msEpoch++;
     connectedMs.value = 0;
@@ -807,7 +725,6 @@ class VpnService with WidgetsBindingObserver {
     final exact = DirectEngine.active;
     _failed.clear();
     await init();
-    if (!_recovering) _stopRequested = false;
     _connecting = true;
     _verified = false;
     _coreUp = false;
@@ -869,17 +786,6 @@ class VpnService with WidgetsBindingObserver {
     await _stopCore();
     status.value = VpnStatus.idle;
     _clearStepsLater(5);
-    // حالت اضطراری (پیش‌فرض روشن): تا وصل شدن، با مکث افزایشی دوباره تلاش می‌شود؛
-    // قطع دستی کاربر (_stopRequested) یا خطای قطعی (بدون کانفیگ/دسترسی) آن را متوقف می‌کند.
-    if (_emergency && !_stopRequested && !_cancel &&
-        !const {'no_config', 'unsupported', 'cancelled', 'permission', 'busy'}.contains(err)) {
-      note.value = 'حالت اضطراری: تلاش دوباره برای اتصال...';
-      _alog('حالت اضطراری: تلاش مجدد بعد از خطای $err');
-      await Future.delayed(const Duration(seconds: 5));
-      if (!_stopRequested && status.value.phase == Phase.off) {
-        return connect(allServers: allServers);
-      }
-    }
     return err;
   }
 
@@ -1039,7 +945,7 @@ class VpnService with WidgetsBindingObserver {
       final se = o['settings'] as Map;
       final first = ((se['vnext'] ?? se['servers']) as List).first as Map;
       final sw = Stopwatch()..start();
-      final sock = await Socket.connect('${first['address']}', int.parse('${first['port']}'), timeout: const Duration(milliseconds: 1200));
+      final sock = await Socket.connect('${first['address']}', int.parse('${first['port']}'), timeout: const Duration(milliseconds: 2500));
       sock.destroy();
       return sw.elapsedMilliseconds;
     } on SocketException {
@@ -1069,14 +975,14 @@ class VpnService with WidgetsBindingObserver {
       final order = [for (var i = 0; i < list.length; i++) if (tcp[i] != -1) i]..sort((a, b) => rank(a).compareTo(rank(b)));
       var next = 0;
       Future<void> worker() async {
-        while (!_cancel && good.length < 5 && next < order.length) {
+        while (!_cancel && good.length < 3 && next < order.length) {
           final c = list[order[next++]];
           final ms = await relayPing('${c['link']}', id: '${c['id']}');
           if (Api.validPing(ms)) good.add(MapEntry(c, ms));
         }
       }
 
-      await Future.wait([for (var k = 0; k < (Platform.isAndroid ? 12 : 20); k++) worker()]);
+      await Future.wait([for (var k = 0; k < (Platform.isAndroid ? 2 : 6); k++) worker()]);
       if (_cancel) return _cancelCode();
     }
     good.sort((a, b) => a.value.compareTo(b.value));
@@ -2008,7 +1914,6 @@ $t = Add-Type -MemberDefinition $sig -Name NxWinInet -Namespace Nexora -PassThru
 
   Future<void> disconnect() async {
     _cancel = true;
-    _stopRequested = true;
     if (SimEnv.active) {
       _afterDisconnected();
       return;

@@ -2,7 +2,8 @@ import 'dart:typed_data';
 import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'dart:convert' show base64Decode;
+import 'world_map_data.dart';
 
 // نقشه‌ی واقعی کشورها (Natural Earth 1:50m، دامنه‌ی عمومی) از پروژه‌ی Blackdey.
 // فایل assets/map/world50.bin قالب "SMAP" دارد؛ هر کشور یک ui.Path در واحد مرکاتور (x = lon به رادیان،
@@ -40,7 +41,7 @@ class WorldMapStore {
   static Future<void> _load() async {
     for (var i = 0; i < 3; i++) {
       try {
-        final bd = await rootBundle.load('assets/map/world50.bin');
+        final bd = ByteData.sublistView(base64Decode(kWorldMapB64));
         final d = _parse(bd);
         if (d.countries.isNotEmpty) {
           ready.value = d;

@@ -1,87 +1,170 @@
-# Parham VPN
+<div align="center">
 
-اپ کاربر + اپ ادمین؛ هر دو مستقیم با **Supabase** کار می‌کنند. دیگر سرور جدا و آدرس `127.0.0.1` لازم نیست
-(پوشه‌ی `server/` قدیمی است و استفاده نمی‌شود).
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2f8cff,100:00c2ff&height=220&section=header&text=NEXORA%20VPN&fontSize=58&fontColor=ffffff&fontAlignY=38&desc=Fast%20%E2%80%A2%20Private%20%E2%80%A2%20Multi-Platform&descSize=22&descAlignY=60" width="100%" alt="NEXORA VPN">
 
-## راه‌اندازی (فقط یک بار)
-1. در Supabase: **SQL Editor › New query**، محتوای `supabase.sql` (کنار همین فایل؛ همان `tools/supabase.sql`) را بچسبان و Run بزن
-   (یا در اپ ادمین تب «دیتابیس» › «کپی SQL»).
-2. با `builder.html` اپ‌ها را بساز: آدرس پروژه + کلید **anon/publishable** را بده.
-3. اپ ادمین را باز کن › تب «دیتابیس» › کلید **service_role / secret** را بگذار › «ذخیره و تست اتصال».
-   بعد از وصل شدن، آمار، کاربران و کانفیگ‌ها خودکار روشن می‌شوند.
-4. تب «کانفیگ‌ها» › «کانفیگ / ساب»: لینک ساب یا چند کانفیگ را بچسبان؛ کانفیگ‌ها خودکار استخراج می‌شوند.
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&duration=3500&pause=900&color=2F8CFF&center=true&vCenter=true&width=640&lines=One%20Tap.%20Total%20Freedom.;Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux;Fast%20%E2%80%A2%20Private%20%E2%80%A2%20Simple;Download%20v1.0.5%20Now" alt="typing">
 
-## امنیت
-- کلید anon داخل اپ کاربر است و فقط می‌تواند کانفیگ‌های فعال را بخواند و رویداد اتصال بفرستد.
-- کلید service_role فقط داخل اپ ادمین روی گوشی خودت ذخیره می‌شود؛ هرگز داخل اپ کاربر نگذار.
+<img src="client/assets/logo.png" alt="NEXORA VPN Logo" width="170">
 
-## خروجی‌های اندروید
-- `*-universal.apk` روی همه‌ی گوشی‌ها
-- `*-arm64-v8a.apk` گوشی‌های 64 بیتی (سبک‌تر)
-- `*-armeabi-v7a.apk` گوشی‌های 32 بیتی (قدیمی)
-- `ParhamVPN-GooglePlay.aab` برای آپلود در Google Play (امضاشده)
+# 🛡️ 𝗡𝗘𝗫𝗢𝗥𝗔 𝗩𝗣𝗡
 
-## امضای Google Play
-- بار اول، workflow خودش یک keystore می‌سازد و داخل ریپوی خصوصی (`keystore/`) نگه می‌دارد.
-- `keystore-backup` را حتما جای امن ذخیره کن. در Play Console «Play App Signing» را فعال کن.
-- کلید خودت را داری؟ secrets: `ANDROID_KEYSTORE_BASE64`، `ANDROID_KEYSTORE_PASSWORD`، `ANDROID_KEY_ALIAS`.
+### ⚡ 𝗙𝗮𝘀𝘁 &nbsp;•&nbsp; 🔒 𝗣𝗿𝗶𝘃𝗮𝘁𝗲 &nbsp;•&nbsp; 🌍 𝗠𝘂𝗹𝘁𝗶-𝗣𝗹𝗮𝘁𝗳𝗼𝗿𝗺
 
+<a href="https://github.com/parham-01/nexora-vpn/releases/latest"><img src="https://img.shields.io/github/v/release/parham-01/nexora-vpn?style=for-the-badge&logo=github&logoColor=white&color=2f8cff&label=Latest%20Release" alt="Latest Release"></a>
+<a href="https://github.com/parham-01/nexora-vpn/releases"><img src="https://img.shields.io/github/downloads/parham-01/nexora-vpn/total?style=for-the-badge&logo=github&logoColor=white&color=00c2ff&label=Downloads" alt="Downloads"></a>
+<a href="https://github.com/parham-01/nexora-vpn/stargazers"><img src="https://img.shields.io/github/stars/parham-01/nexora-vpn?style=for-the-badge&logo=github&logoColor=white&color=ffb400&label=Stars" alt="Stars"></a>
 
-## نسخه‌ی NEXORA
-- برنامه‌ی کاربر: NEXORA VPN (آیکون از tools/nexora_icon.png)؛ اندروید: universal / arm64-v8a / armeabi-v7a، ویندوز، لینوکس و مک با رابط مخصوص
-- برنامه‌ی ادمین: NEXORA Admin (فقط universal)
-- نام کانفیگ: اگر هنگام افزودن نام ندهی، با پرچم و نام کشور سرور ثبت می‌شود
+<br>
 
-## بکاپ و کلید anon (اپ ادمین › تب دیتابیس)
-- **بکاپ و بازگردانی**: دانلود فایل کامل (کانفیگ‌ها، کاربران، رویدادها)، کپی بکاپ، بازگردانی از کلیپ‌بورد، و «نسخه‌ی امن در دیتابیس» (۱۰ نسخه‌ی آخر داخل خود Supabase). کلیدها داخل بکاپ نمی‌روند.
-- **کلید anon**: حتما در builder وارد کن؛ گزینه‌ی «اتصال دیتابیس» از اپ کاربر حذف شد.
-- SQL تقویت‌شده (ایندکس، قید، تابع پاک‌سازی رویدادهای قدیمی) در `tools/supabase.sql`؛ دوباره اجرا کردنش امن است.
+<a href="#-download"><img src="https://img.shields.io/badge/Android-APK-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android"></a>
+<a href="#-download"><img src="https://img.shields.io/badge/Windows-Setup-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows"></a>
+<a href="#-download"><img src="https://img.shields.io/badge/macOS-DMG-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS"></a>
+<a href="#-download"><img src="https://img.shields.io/badge/Linux-tar.gz-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
 
-## نسخه‌ی اصلاحات اخیر
-- **SQL جدید (حتما یک بار دوباره اجرا کن):** در اپ ادمین › تب دیتابیس › «کپی SQL» › Supabase › SQL Editor › Run. اگر ستون id جدول‌ها عددی (bigint) مانده بود، به متن تبدیل می‌شود (خطای `22P02` و صفر ماندن آمار از همین بود). داده‌ها پاک نمی‌شوند.
-- بعد از اجرا: تب دیتابیس › «تست ثبت کاربر و کانفیگ» نتیجه را نشان می‌دهد.
-- شش کانفیگ پیش‌فرض یک بار داخل دیتابیس گذاشته می‌شوند و در تب کانفیگ‌ها دیده می‌شوند؛ نام/لوکیشن خودکار.
-- آمار هر ۱۰ ثانیه و کاربران فعال/غیرفعال/کل هر ۳ ثانیه به‌روز می‌شود. بکاپ خودکار روزانه داخل دیتابیس.
-- آیپی سرور هیچ‌جا نمایش داده نمی‌شود؛ فقط لوکیشن.
+<br><br>
 
-- **SQL نسخه‌ی 3:** ستون‌های اضافه‌ی NOT NULL جدول‌های قدیمی را آزاد می‌کند (خطای 23502)، نوع ستون‌ها و کلید اصلی را درست می‌کند و در انتها گزارش سلامت (`select * from public.nexora_health();`) نشان می‌دهد. دکمه‌ی «کپی SQL» همین نسخه را می‌دهد.
+<img src="https://cdn.simpleicons.org/android/3DDC84" alt="Android" height="56"> <img src="https://skillicons.dev/icons?i=windows,apple,linux&perline=3" alt="Windows, macOS, Linux" height="64">
 
+<br><br>
 
-## موتور اتصال جدید (تونل شخصی + تست پینگ + DNS رمزنگاری‌شده)
-- **ترتیب مراحل:** تونل شخصی (از راه همان کانفیگ انتخابی) ← تست پینگ DNS (Cloudflare، Google، Quad9، AdGuard با DoH) ← تست پینگ واقعی کانفیگ‌ها ← اتصال.
-- **پینگ قبل از اتصال:** فقط پینگ واقعی (Relay) از داخل هسته؛ هیچ مرحله‌ی TCP جدایی وجود ندارد. Timeout یا عدد نامعتبر یعنی به آن کانفیگ وصل نمی‌شود و خودکار نوبت کانفیگ بعدی لیست است.
-- **خروج از برنامه:** اگر وسط مراحل (قبل از کامل شدن) از برنامه بیرون بروی، اتصال لغو می‌شود و برقرار نمی‌شود.
-- **DNS:** سریع‌ترین DNSهای سالم به‌صورت DoH (`https+local://`) داخل هسته‌ی Xray گذاشته می‌شوند.
-- **لینوکس و مک:** اتصال با پروکسی سیستم انجام می‌شود (نه تونل کامل): لینوکس با GNOME/KDE، مک با `networksetup`. مک بدون امضای اپل ساخته می‌شود؛ بار اول با راست‌کلیک › Open یا `xattr -cr` اجرا کن و اگر تنظیم پروکسی رمز ادمین خواست، تأیید کن.
-- **خطای ۱۴۳ در بیلد اندروید:** Gradle با `-Xmx8G` روی runner کشته می‌شد؛ حالا `patch_android.py` مقدار را ۳GB می‌کند، swap اضافه شده و daemonها بین بیلدها بسته می‌شوند.
+<img src="https://github-readme-stats.vercel.app/api/pin/?username=parham-01&repo=nexora-vpn&theme=tokyonight&hide_border=true" alt="NEXORA VPN GitHub Stats">
 
-## دیتابیس: جدول‌ها و امنیت (tools/supabase.sql)
-- جدول‌ها: `users`، `configs`، `events`، `connections` (هر نشست اتصال)، `messages` (پیام‌های ادمین برای کاربران)، `backups`.
-- RLS روی همه‌ی جدول‌ها روشن است. کاربر عادی (کلید anon) فقط **خواندن** دارد: کانفیگ‌های فعال و پیام‌های فعال.
-- Insert / Update / Delete برای کاربر عادی با policy از نوع RESTRICTIVE بسته است؛ فقط کلید service_role (اپ ادمین) می‌نویسد، و اپ کاربر فقط از راه تابع امن `report_event`.
-- جدول‌های users / events / connections / backups برای کاربر عادی حتی خواندنشان هم بسته است.
-- اجرای دوباره‌ی فایل SQL امن است (اگر جدول قدیمی داشتی، ستون‌های جدید خودکار اضافه می‌شوند).
+</div>
 
-## ساخت روی GitHub رایگان
-- ریپو خصوصی است (keystore داخلش می‌ماند)؛ پلن رایگان ماهانه ۲۰۰۰ دقیقه می‌دهد: Linux ×۱، Windows ×۲، macOS ×۱۰.
-- اندروید ≈ ۳ ساخت (universal + arm64/armv7 با یک ساخت + ادمین)؛ AAB فقط با گزینه‌ی `aab`.
-- مک به‌طور پیش‌فرض خاموش است (۱۰ برابر دقیقه)؛ ادمین ویندوز فقط با گزینه‌ی `admin_desktop`.
-- فایل‌های خروجی ۲ روز نگه داشته می‌شوند تا فضای ۵۰۰ مگابایتی Artifact پر نشود؛ ساخت‌های قدیمی خودکار لغو می‌شوند.
+---
 
-## پینگ واقعی (Relay) و صفحه‌ی کره‌ی زمین
+<div dir="rtl">
 
-- پینگ سرورها و مرحله‌ی «تست پینگ» موقع اتصال دیگر TCP ساده نیست: هر کانفیگ داخل هسته‌ی خودش
-  (اندروید: v2ray، ویندوز/لینوکس/مک: xray) بالا می‌آید و یک درخواست HTTP کامل (`generate_204`) از داخل آن زده می‌شود.
-- هنگام اتصال یک صفحه‌ی تمام‌صفحه با کره‌ی دیجیتال باز می‌شود (`client/lib/connect_globe.dart`):
-  موفق → چرخش به کشور، روشن شدن مرز، نام انگلیسی کشور و شکل کشور؛ ناموفق → کره از وسط ترک می‌خورد و می‌افتد.
-- داده‌ی مرز کشورها (world-atlas 110m) را workflow موقع ساخت داخل `client/assets/geo/` دانلود می‌کند؛
-  اگر نبود، اپ یک‌بار دانلود و ذخیره می‌کند. بدون این داده کره بدون خشکی/مرز نمایش داده می‌شود.
+## ✨ این برنامه چیست؟
 
+**NEXORA VPN** یک VPN سریع، خصوصی و چندپلتفرمی است. با یک لمس وصل می‌شوید و اینترنت‌تان امن، خصوصی و سریع می‌شود؛ بدون تنظیمات پیچیده و بدون دردسر.
 
-## همگام‌سازی خودکار تنظیمات (ادمین ← کاربر)
-- اپ ادمین › تب دیتابیس › «همگام‌سازی تنظیمات با اپ کاربر»: مقدارها را بنویس و «ذخیره و ارسال به همه‌ی کاربران» را بزن. اپ کاربر آن‌ها را هر ~۱۵ ثانیه و هنگام برگشت به برنامه بی‌صدا می‌گیرد و اعمال می‌کند.
-- کلیدها: `resolvers` (JSON)، `update_repo`، `pref.<تنظیم>` (پیش‌فرض تنظیمات کاربر) و کلیدهای دلخواه.
-- داخل دیتابیس این‌ها در `app_settings` با پیشوند `sync.` ذخیره می‌شوند؛ اپ کاربر فقط از تابع `get_public_settings` می‌خواند (SQL نسخه‌ی `beta80-sync-settings` را یک‌بار اجرا کن).
+> [!WARNING]
+> 🦊 **درباره‌ی Firefox:** بخش Firefox در نسخه‌های **قبل از 1.0.4** وجود دارد و در نسخه‌های بعدی **حذف می‌شود**.
 
-## آپدیت از اپ ادمین (beta88)
-اپ ادمین ← دکمه‌ی «آپدیت برنامه» (هدر): لینک ریلیز/فایل مستقیم بده یا فایل را انتخاب کن؛ نوع فایل (اندروید APK، ویندوز، مک، لینوکس و ۶۴/۳۲ بیت) خودکار تشخیص داده می‌شود، بعد «انتشار برای کاربران» را بزن. اپ کاربر بی‌صدا فایل مناسب سیستم خودش را برمی‌دارد. آپلود فایل محلی به توکن گیت‌هاب با دسترسی contents: write نیاز دارد.
+## 🚀 چه کارهایی می‌کند؟
+
+- 🔒 اتصال امن و خصوصی با یک دکمه
+- 🌍 **کانفیگ عمومی خودکار** از ریپوهای عمومی گیت‌هاب (جدید در 1.0.5)
+- 🧪 تست ۳ باره‌ی هر کانفیگ روی شبکه‌ی شما و نگه‌داشتن ۱۰ کانفیگ سالم با اسم لوکیشن یا Public
+- 🛠️ کنترل کانفیگ عمومی از پنل ادمین (روشن/خاموش، منابع، تعداد، تست‌ها)
+- 🦊 بخش Firefox در نسخه‌های قبل از 1.0.4 — در نسخه‌های بعدی حذف می‌شود
+- 🌐 تونل کامل روی اندروید و ویندوز
+- 🧭 پروکسی سیستم یا «فقط پروکسی» روی لینوکس و مک
+- ☁️ رله‌ی کلادفلر برای اتصال پایدارتر
+- 🛰️ تنظیم DNS داخل خود برنامه
+- 🛡️ پشتیبانی از ECH برای حریم خصوصی بیشتر
+- 💾 بکاپ و بازیابی تنظیمات
+- 🎨 رابط ساده، شیک و سبک
+- 📱🖥️ یک برنامه برای همه‌ی دستگاه‌ها
+
+> داخل برنامه، بخش **گزینه‌ها** همه‌ی این امکانات را در اختیارتان می‌گذارد.
+
+## 🌟 چرا NEXORA؟
+
+| ⚡ سریع | 🔒 خصوصی | 🎨 ساده | 🌍 همه‌جا |
+| :--: | :--: | :--: | :--: |
+| اتصال با یک لمس | DNS و ECH داخلی | رابط سبک و شیک | اندروید، ویندوز، مک و لینوکس |
+
+## 📱🖥️ پلتفرم‌ها
+
+| پلتفرم | نوع اتصال | فایل نصب |
+| :-- | :-- | :-- |
+| 📱 **Android** | تونل کامل | APK |
+| 🪟 **Windows** | تونل کامل | Setup (.exe) یا ZIP |
+| 🍎 **macOS** | پروکسی سیستم / فقط پروکسی | DMG یا tar.gz |
+| 🐧 **Linux** | پروکسی سیستم / فقط پروکسی | tar.gz |
+
+</div>
+
+---
+
+## 📥 Download
+
+<div align="center">
+
+### Latest version: **v1.0.6**
+
+<a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/Download-APK%20for%20Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download APK for Android" height="42"></a>
+
+<br><br>
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="https://cdn.simpleicons.org/android/3DDC84" alt="Android" height="64"><br>
+      <b>Android</b><br>
+      <sub>APK · arm64-v8a · 56.5 MB</sub><br><br>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-arm64-v8a.apk"><img src="https://img.shields.io/badge/APK-Download-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"></a>
+    </td>
+    <td align="center" width="25%">
+      <img src="https://skillicons.dev/icons?i=windows" alt="Windows" height="64"><br>
+      <b>Windows</b><br>
+      <sub>Setup x64 · 54.9 MB</sub><br><br>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Windows-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows-Download-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows"></a>
+    </td>
+    <td align="center" width="25%">
+      <img src="https://skillicons.dev/icons?i=apple" alt="macOS" height="64"><br>
+      <b>macOS</b><br>
+      <sub>DMG · 123 MB</sub><br><br>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-macOS.dmg"><img src="https://img.shields.io/badge/macOS-Download-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
+    </td>
+    <td align="center" width="25%">
+      <img src="https://skillicons.dev/icons?i=linux" alt="Linux" height="64"><br>
+      <b>Linux</b><br>
+      <sub>tar.gz · amd64 · 61.4 MB</sub><br><br>
+      <a href="https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Linux-amd64.tar.gz"><img src="https://img.shields.io/badge/Linux-Download-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Download for Linux"></a>
+    </td>
+  </tr>
+</table>
+
+</div>
+
+<div dir="rtl">
+
+### فایل‌های دیگر نسخه‌ی v1.0.6
+
+| پلتفرم | فایل | حجم | دانلود |
+| :-- | :-- | :-- | :-- |
+| 📱 Android | Universal APK — برای همه‌ی گوشی‌ها | 153 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-universal.apk) |
+| 📱 Android | armeabi-v7a APK — گوشی‌های قدیمی‌تر | 56.3 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-armeabi-v7a.apk) |
+| 📱 Android | x86_64 APK — شبیه‌ساز و دستگاه‌های x86 | 59.5 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Android-x86_64.apk) |
+| 🪟 Windows | نسخه‌ی ZIP بدون نصب | 64.3 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Windows-x64.zip) |
+| 🍎 macOS | نسخه‌ی tar.gz | 110 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-macOS.tar.gz) |
+| 🐧 Linux | نسخه‌ی tar.gz برای arm64 | 57.1 MB | [دانلود](https://github.com/parham-01/nexora-vpn/releases/download/v1.0.6/NEXORA-VPN-Linux-arm64.tar.gz) |
+
+> 💡 بیشتر گوشی‌های اندرویدی امروزی **arm64-v8a** هستند؛ اگر مطمئن نیستید، نسخه‌ی **Universal** را بگیرید.
+
+</div>
+
+---
+
+## 🏷️ Releases
+
+| Version | Release date | Platforms | Link |
+| :-- | :-- | :-- | :-- |
+| ⭐ **v1.0.5** — Latest | 2026-12-30 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.5) |
+| v1.0.4 | 2026-12-20 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.4) |
+| v1.0.3 | 2026-11-29 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.3) |
+| v1.0.1 | 2026-11-27 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/v1.0.1) |
+| v1.0.0 | 2026-11-26 | 📱 Android · 🪟 Windows · 🍎 macOS · 🐧 Linux | [View release](https://github.com/parham-01/nexora-vpn/releases/tag/1.0.0) |
+
+<div align="center">
+
+<a href="https://github.com/parham-01/nexora-vpn/releases"><img src="https://img.shields.io/badge/All-Releases-2f8cff?style=for-the-badge&logo=github&logoColor=white" alt="All Releases"></a>
+
+</div>
+
+---
+
+<div align="center">
+
+### 📢 Join our Telegram Channel
+
+<a href="https://t.me/parham_ste01"><img src="https://img.shields.io/badge/Telegram-%40parham__ste01-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram"></a>
+
+📢 **Telegram Channel:** [t.me/parham_ste01](https://t.me/parham_ste01)
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:00c2ff,100:2f8cff&height=120&section=footer" width="100%" alt="footer">
+
+</div>

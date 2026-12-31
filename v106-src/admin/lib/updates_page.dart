@@ -480,7 +480,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
               autofocus: true,
               textDirection: TextDirection.ltr,
               keyboardType: TextInputType.number,
-              decoration: InputDecoration(hintText: '1.0.5', errorText: err.isEmpty ? null : err),
+              decoration: InputDecoration(hintText: '1.0.6', errorText: err.isEmpty ? null : err),
             ),
             const SizedBox(height: 8),
             const Text('این عدد در پیام آپدیت کاربران نوشته می‌شود.', style: TextStyle(fontSize: 12)),
@@ -491,7 +491,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
               onPressed: () {
                 final v = c.text.trim();
                 if (!RegExp(r'^\d+(\.\d+)+$').hasMatch(v)) {
-                  set(() => err = 'به شکل عددی بنویس (مثلاً 1.0.5)');
+                  set(() => err = 'به شکل عددی بنویس (مثلاً 1.0.6)');
                   return;
                 }
                 Navigator.pop(ctx, v);
@@ -516,7 +516,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
     _version.text = asked;
     final ver = asked;
     if (!RegExp(r'^\d+(\.\d+)+$').hasMatch(ver)) {
-      _say('❌ نسخه را به شکل عددی بنویس (مثلاً 1.0.5)؛ اپ کاربر با همین عدد تصمیم می‌گیرد آپدیت هست یا نه');
+      _say('❌ نسخه را به شکل عددی بنویس (مثلاً 1.0.6)؛ اپ کاربر با همین عدد تصمیم می‌گیرد آپدیت هست یا نه');
       return;
     }
     // فقط یک فایل برای هر ترکیب سیستم‌عامل + معماری + نوع
@@ -781,7 +781,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
         const SizedBox(height: 12),
         for (final p in _platOrder) ..._section(p),
         const SizedBox(height: 4),
-        TextField(controller: _version, textDirection: TextDirection.ltr, enabled: !_busy, decoration: inputDeco('نسخه (مثلاً 1.0.5)', icon: Icons.tag_rounded)),
+        TextField(controller: _version, textDirection: TextDirection.ltr, enabled: !_busy, decoration: inputDeco('نسخه (مثلاً 1.0.6)', icon: Icons.tag_rounded)),
         const SizedBox(height: 10),
         TextField(controller: _notes, enabled: !_busy, minLines: 2, maxLines: 5, decoration: inputDeco('توضیح تغییرات (اختیاری)', icon: Icons.notes_rounded)),
         const SizedBox(height: 12),

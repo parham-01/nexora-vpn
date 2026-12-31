@@ -16,7 +16,6 @@ import 'proton.dart';
 import 'sync_settings.dart';
 import 'notices_page.dart';
 import 'updates_page.dart';
-import 'public_admin.dart';
 
 const Color bg = Color(0xFF050A1A);
 const Color card = Color(0xFF0B1534);
@@ -517,15 +516,7 @@ class _DashboardState extends State<Dashboard> {
   bool _usersBusy = false;
   int _cf = 0;
   final Set<String> _open = {};
-  final Map<String, int> _pings = {};
-  bool _pubBusy = false;
-  int _pubCount = 10; // تعداد کانفیگ اجرا
-  String _pubStatus = '';
-  double _pubPct = 0; int _pubEta = -1; String _pubStage = '';
-  final List<String> _pubLog = []; // مراحل دونه‌دونه‌ی اجرا
-  bool _pubAutoDedupe = true; // حذف خودکار تکراری‌ها (با بکاپ قبل حذف)
-  int _pubScheduleH = 0; // زمان‌بندی اجرای خودکار: ۰ خاموش، ۶/۱۲/۲۴ ساعت
-  Timer? _pubTimer;
+  final Map<String, int> _pings = {}; // -2 در حال تست، -1 بی‌پاسخ، -3 بدون تست
 
   bool get _dbOk => widget.client.ready && dbState.value == 1;
 
@@ -538,11 +529,6 @@ class _DashboardState extends State<Dashboard> {
     _timer = Timer.periodic(const Duration(seconds: 10), (_) => _load());
     _liveTimer = Timer.periodic(const Duration(seconds: 3), (_) => _liveTick());
     _liveTick();
-    _pubCount = prefs.getInt('pub_count') ?? 10;
-    _pubAutoDedupe = prefs.getBool('pub_auto_dedupe') ?? true;
-    _pubScheduleH = prefs.getInt('pub_schedule_h') ?? 0;
-    _pubTimer = Timer.periodic(const Duration(minutes: 1), (_) => _pubScheduleTick());
-    _pubScheduleTick();
   }
 
   void _onDb() {
@@ -564,7 +550,6 @@ class _DashboardState extends State<Dashboard> {
     dbState.removeListener(_onDb);
     _timer?.cancel();
     _liveTimer?.cancel();
-    _pubTimer?.cancel();
     _usearch.dispose();
     _usid.dispose();
     _csearch.dispose();
@@ -1729,108 +1714,6 @@ class _DashboardState extends State<Dashboard> {
         ),
       );
 
-  List<Map> get _cfgMaps => [for (final e in _configs) (e as Map)];
-  void _pubMsg(String s) { if (mounted) setState(() => _pubStatus = s); }
-  void _pubProgress(String stage, double pct, int eta, String detail) {
-    if (!mounted) return;
-    setState(() {
-      _pubStage = stage; _pubPct = pct; _pubEta = eta; _pubStatus = detail;
-      if (_pubLog.isEmpty || _pubLog.last != detail) { _pubLog.add(detail); if (_pubLog.length > 8) _pubLog.removeAt(0); }
-    });
-  }
-  String get _pubEtaText => _pubPct >= 1 ? 'تمام شد' : (_pubEta < 0 ? 'در حال تخمین زمان...' : 'حدود ${_pubEta < 60 ? '$_pubEta ثانیه' : '${(_pubEta / 60).ceil()} دقیقه'} دیگر تمام می‌شود');
-
-  /// بکاپ قبل از حذف: فایل JSON در حافظه‌ی اپ ادمین ذخیره می‌شود؛ مسیرش برمی‌گردد.
-  Future<String> _pubBackup(List<Map> rows, String reason) async {
-    final dir = await getApplicationDocumentsDirectory();
-    final bd = Directory('${dir.path}/nexora-backups');
-    await bd.create(recursive: true);
-    final stamp = DateTime.now().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
-    final f = File('${bd.path}/configs-before-delete-$stamp.json');
-    await f.writeAsString(PublicAdmin.backupJson(rows, reason));
-    await prefs.setString('pub_last_backup', f.path);
-    return f.path;
-  }
-
-  /// حذف خودکار تکراری‌ها با بکاپ؛ تعداد حذف‌شده برمی‌گردد.
-  Future<int> _pubDedupe({bool silent = false}) async {
-    final dups = PublicAdmin.findDuplicates(_cfgMaps);
-    if (dups.isEmpty) { if (!silent) _pubMsg('تکراری‌ای پیدا نشد'); return 0; }
-    _pubProgress('حذف تکراری‌ها', 0.03, -1, '${dups.length} کانفیگ تکراری پیدا شد؛ اول بکاپ گرفته می‌شود...');
-    final path = await _pubBackup(dups, 'auto-dedupe');
-    final n = await PublicAdmin.deleteConfigs(widget.client, dups,
-        onProgress: (d, t) => _pubProgress('حذف تکراری‌ها', 0.03 + 0.04 * d / t, -1, 'حذف تکراری $d از $t (بکاپ: $path)'));
-    _pubMsg('$n تکراری حذف شد؛ بکاپ قبل حذف ذخیره شد');
-    return n;
-  }
-  Future<void> _pubDedupeTap() async {
-    setState(() { _pubBusy = true; _pubLog.clear(); });
-    try { await _pubDedupe(); await _load(); } catch (e) { _pubMsg('$e'.replaceFirst('Exception: ', '')); }
-    if (mounted) setState(() => _pubBusy = false);
-  }
-
-  void _pubScheduleTick() {
-    if (_pubScheduleH <= 0 || _pubBusy || !_dbOk || _configs.isEmpty) return;
-    final last = prefs.getInt('pub_last_run') ?? 0;
-    if (DateTime.now().millisecondsSinceEpoch - last >= _pubScheduleH * 3600 * 1000) _pubRun(auto: true);
-  }
-
-  Future<void> _pubRun({bool auto = false}) async {
-    if (_pubBusy) return;
-    setState(() { _pubBusy = true; _pubPct = 0; _pubEta = -1; _pubStage = 'شروع'; _pubLog.clear(); _pubStatus = auto ? 'اجرای خودکار زمان‌بندی‌شده شروع شد...' : 'در حال اجرا...'; });
-    try {
-      if (_pubAutoDedupe) { await _pubDedupe(silent: true); await _load(); }
-      _pubMsg(await PublicAdmin.run(widget.client, _cfgMaps, count: _pubCount, onStatus: _pubMsg, onProgress: _pubProgress));
-      await prefs.setInt('pub_last_run', DateTime.now().millisecondsSinceEpoch);
-      await _load();
-    } catch (e) { _pubMsg('$e'.replaceFirst('Exception: ', '')); }
-    if (mounted) setState(() => _pubBusy = false);
-  }
-  Future<void> _pubRefresh() async {
-    setState(() { _pubBusy = true; _pubStatus = 'در حال تازه‌سازی...'; });
-    try { final r = await PublicAdmin.refresh(_cfgMaps); await _load(); _pubMsg('$r — بخش پنل هم تازه شد'); } catch (e) { _pubMsg('$e'.replaceFirst('Exception: ', '')); }
-    if (mounted) setState(() => _pubBusy = false);
-  }
-  Future<void> _pubTest() async {
-    setState(() { _pubBusy = true; _pubStatus = 'در حال تست روی اینترنت شما...'; });
-    try {
-      final bad = await PublicAdmin.findInactive(_cfgMaps, onStatus: _pubMsg);
-      if (!mounted) return;
-      if (bad.isEmpty) { _pubMsg('همه کانفیگ‌های فعال سالم‌اند'); }
-      else {
-        final checked = {for (final e in bad) '${e['id']}': true};
-        final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, setD) => AlertDialog(
-          backgroundColor: const Color(0xFF0C1736),
-          title: const Text('کانفیگ‌های غیرفعال — انتخاب حذف'),
-          content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('تیک‌خورده‌ها حذف می‌شوند؛ تیکِ هرکدام را برداری حذف نمی‌شود.', style: TextStyle(fontSize: 12.5, height: 1.6)),
-            Row(children: [
-              TextButton(onPressed: () => setD(() { for (final k in checked.keys) checked[k] = true; }), child: const Text('انتخاب همه')),
-              TextButton(onPressed: () => setD(() { for (final k in checked.keys) checked[k] = false; }), child: const Text('هیچ‌کدام')),
-            ]),
-            Flexible(child: SingleChildScrollView(child: Column(children: [
-              for (final e in bad) CheckboxListTile(
-                dense: true, value: checked['${e['id']}'] ?? true,
-                onChanged: (v) => setD(() => checked['${e['id']}'] = v ?? false),
-                title: Text(_cfgName(e), style: const TextStyle(fontSize: 13)),
-                subtitle: Text('${e['country'] ?? ''} ${e['protocol'] ?? ''}', style: const TextStyle(fontSize: 11)),
-              ),
-            ]))),
-          ])),
-          actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('انصراف')), FilledButton(style: FilledButton.styleFrom(backgroundColor: neonRed), onPressed: () => Navigator.pop(c, true), child: Text('حذف تیک‌خورده‌ها (${checked.values.where((v) => v).length})'))],
-        )));
-        if (ok == true) {
-          final del = bad.where((e) => checked['${e['id']}'] == true).toList();
-          if (del.isNotEmpty) await _pubBackup(del, 'test-inactive-delete');
-          await PublicAdmin.deleteConfigs(widget.client, del);
-          _pubMsg('${del.length} کانفیگ حذف شد (بکاپ قبل حذف ذخیره شد)؛ ${bad.length - del.length} تا نگه داشته شد');
-          await _load();
-        } else { _pubMsg('حذفی انجام نشد'); }
-      }
-    } catch (e) { _pubMsg('$e'.replaceFirst('Exception: ', '')); }
-    if (mounted) setState(() => _pubBusy = false);
-  }
-
   Future<void> _ping(Map x) async {
     final id = '${x['id']}';
     if (_pings[id] == -2) return;
@@ -2057,38 +1940,6 @@ class _DashboardState extends State<Dashboard> {
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 170),
                 children: [
                   _searchField(_csearch, 'جستجوی نام، کشور، پروتکل...', (v) => setState(() => _cq = v)),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    const Text('تعداد اجرا:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    const SizedBox(width: 8),
-                    for (final n in [5, 10, 20, 30, 50]) Padding(padding: const EdgeInsets.only(left: 6), child: ChoiceChip(label: Text('$n'), selected: _pubCount == n, onSelected: _pubBusy ? null : (_) { setState(() => _pubCount = n); prefs.setInt('pub_count', n); })),
-                  ]),
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(child: FilledButton.icon(onPressed: _pubBusy ? null : _pubRun, icon: const Icon(Icons.play_arrow_rounded), label: const Text('اجرا'))),
-                    const SizedBox(width: 8),
-                    Expanded(child: OutlinedButton.icon(onPressed: _pubBusy ? null : _pubRefresh, icon: const Icon(Icons.refresh_rounded), label: const Text('تازه‌سازی'))),
-                    const SizedBox(width: 8),
-                    Expanded(child: OutlinedButton.icon(onPressed: _pubBusy ? null : _pubTest, icon: const Icon(Icons.speed_rounded), label: const Text('تست'))),
-                  ]),
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    FilterChip(label: const Text('حذف خودکار تکراری‌ها'), selected: _pubAutoDedupe,
-                        onSelected: _pubBusy ? null : (v) { setState(() => _pubAutoDedupe = v); prefs.setBool('pub_auto_dedupe', v); }),
-                    OutlinedButton.icon(onPressed: _pubBusy ? null : _pubDedupeTap, icon: const Icon(Icons.copy_all_rounded, size: 16), label: const Text('حذف تکراری‌ها')),
-                    const Text('زمان‌بندی اجرا:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    for (final h in [0, 6, 12, 24]) ChoiceChip(label: Text(h == 0 ? 'خاموش' : 'هر $h ساعت'), selected: _pubScheduleH == h,
-                        onSelected: (_) { setState(() => _pubScheduleH = h); prefs.setInt('pub_schedule_h', h); if (h > 0) prefs.setInt('pub_last_run', DateTime.now().millisecondsSinceEpoch); }),
-                  ]),
-                  if (_pubScheduleH > 0) const Padding(padding: EdgeInsets.only(top: 4), child: Text('اجرای خودکار تا وقتی اپ ادمین باز است انجام می‌شود.', style: TextStyle(color: sub, fontSize: 11.5))),
-                  if (_pubBusy || _pubPct > 0) Padding(padding: const EdgeInsets.only(top: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [Expanded(child: Text(_pubStage.isEmpty ? 'در حال اجرا' : _pubStage, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800))), Text('${(_pubPct * 100).round()}٪ • $_pubEtaText', style: const TextStyle(color: sub, fontSize: 12))]),
-                    const SizedBox(height: 6),
-                    LinearProgressIndicator(value: _pubPct <= 0 ? null : _pubPct, minHeight: 8, borderRadius: BorderRadius.circular(8)),
-                    const SizedBox(height: 6),
-                    for (final l in _pubLog) Text('• $l', style: const TextStyle(color: sub, fontSize: 11.5, height: 1.5)),
-                  ])),
-                  if (_pubStatus.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_pubStatus, style: const TextStyle(color: sub, fontSize: 12.5))),
                   const SizedBox(height: 10),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,

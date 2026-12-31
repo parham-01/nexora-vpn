@@ -22,7 +22,7 @@ class CloudBackup {
     'upstream_proxy', 'upstream_proxy_on', 
     // پروفایل و تنظیمات (نام، گزینه‌های عمومی و پیشرفته) + سرورهای شخصی
     'userName', 'share_name', 'autoConnect', 'notif', 'battery', 'system', 'advNotif',
-    'confirm_disconnect', 'auto_switch_speed', 'disconnect_warn', 'low_battery', 'notif_shortcut', 'emergency_mode', 'auto_off_h', 'usage_alert_mb', 'customConfigs', 'haptic', 'show_traffic', 'remind_h', 'total_cap_gb', 'monthly_reset', 'dns_choice', 'block_quic', 'block_torrent', 'block_stun', 'mux_on',
+    'confirm_disconnect', 'auto_off_h', 'usage_alert_mb', 'customConfigs', 'haptic', 'show_traffic', 'remind_h', 'total_cap_gb', 'monthly_reset', 'dns_choice', 'block_quic', 'block_torrent', 'block_stun', 'mux_on',
   ];
   static const _maxBytes = 1500000;
 
