@@ -1,7 +1,7 @@
 name: parham_client
 description: Parham VPN
 publish_to: none
-version: 1.0.3+1
+version: 1.0.6+1
 
 environment:
   sdk: '>=3.8.0 <4.0.0'
