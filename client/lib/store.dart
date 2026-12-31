@@ -371,8 +371,6 @@ class Store {
   static String get dialMode => _p.getString('dial_mode') ?? 'oob.0';
   /// «اتصال فوری مثل V2rayNG»: به‌محض بالا آمدن هسته متصل حساب می‌شود (همیشه فعال)
   static bool get quickConnect => true;
-  static bool get locTick => _p.getBool('f_loc_tick') ?? false;
-  static bool get geoFix => _p.getBool('f_geo_fix') ?? false;
   /// مثل Parham Ray: تونل شخصی (DoH، فرگمنت، تأیید آی‌پی) همیشه خاموش است و تنظیم راه‌دور/ذخیره‌شده هم اثری ندارد
   static bool get personalTunnel => false;
 
