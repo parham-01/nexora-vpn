@@ -513,11 +513,10 @@ class _GithubPageState extends State<GithubPage> {
     if (sources.any((u) => !u.startsWith('https://'))) {
       return _say('❌ هر منبع باید با https:// شروع شود (هر خط یک آدرس فایل خام GitHub)');
     }
-    final count = (int.tryParse(_pubCountC.text.trim()) ?? 10).clamp(1, 50);
-    final tests = (int.tryParse(_pubTestsC.text.trim()) ?? 3).clamp(1, 5);
+    final count = (int.tryParse(_pubCountC.text.trim()) ?? 10).clamp(1, 500);
+    const tests = 0; // بدون تست: جدیدترین‌ها مستقیم ارسال می‌شوند
     final hours = (int.tryParse(_pubHoursC.text.trim()) ?? 6).clamp(1, 72);
     _pubCountC.text = '$count';
-    _pubTestsC.text = '$tests';
     _pubHoursC.text = '$hours';
     setState(() {
       _busy = true;
@@ -534,7 +533,7 @@ class _GithubPageState extends State<GithubPage> {
         if (forceRefresh) 'public_refresh_token': '${DateTime.now().millisecondsSinceEpoch}',
       });
       _msg = forceRefresh
-          ? '✅ ذخیره شد و دستور تازه‌سازی به همه‌ی کاربران رفت؛ هر دستگاه وقتی VPN خاموش باشد دوباره می‌گیرد و تست می‌کند.'
+          ? '✅ ذخیره شد و دستور تازه‌سازی به همه‌ی کاربران رفت؛ هر دستگاه وقتی VPN خاموش باشد دوباره می‌گیرد.'
           : '✅ تنظیمات کانفیگ عمومی ذخیره شد؛ اپ کاربران ظرف چند ثانیه (در حال اجرا) یا هنگام باز شدن اعمالش می‌کند.';
       await _loadPublicStatus();
     } catch (e) {
@@ -546,11 +545,10 @@ class _GithubPageState extends State<GithubPage> {
   Widget _publicCard() {
     return GlassCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const SectionHeader('کانفیگ عمومی GitHub (مستقیم در اپ کاربر)', Icons.public_rounded, neonGreen, hint: 'تست روی اینترنت خود کاربر'),
+        const SectionHeader('کانفیگ عمومی GitHub (مستقیم در اپ کاربر)', Icons.public_rounded, neonGreen, hint: 'بدون تست، از جدیدترین‌ها'),
         const SizedBox(height: 10),
         const Text(
-          'خود اپ کاربر از ریپوزیتوری‌های عمومی GitHub کانفیگ رایگان می‌گیرد، تکراری‌ها را حذف می‌کند، هر کاندید را روی اینترنت خودش تست می‌کند '
-          'و فقط سریع‌ترین‌های جواب‌داده را کنار کانفیگ‌های تو می‌گذارد. اسم هرکدام لوکیشنش به انگلیسی است؛ لوکیشن معلوم نباشد «Public». '
+          'خود اپ کاربر از ریپوزیتوری‌های عمومی GitHub کانفیگ رایگان می‌گیرد، تکراری‌ها را حذف می‌کند و به تعداد «تعداد در اپ» از جدیدترین‌ها را بدون تست کنار کانفیگ‌های تو می‌گذارد. اسم هرکدام لوکیشنش به انگلیسی است؛ لوکیشن معلوم نباشد «Public». '
           'برای کارکردن به SQL استخر و مخزن خصوصی نیازی نیست.',
           style: TextStyle(color: sub, fontSize: 12, height: 1.7),
         ),
@@ -579,8 +577,6 @@ class _GithubPageState extends State<GithubPage> {
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: TextField(controller: _pubCountC, enabled: !_busy, keyboardType: TextInputType.number, decoration: inputDeco('تعداد در اپ', icon: Icons.format_list_numbered_rounded))),
-          const SizedBox(width: 8),
-          Expanded(child: TextField(controller: _pubTestsC, enabled: !_busy, keyboardType: TextInputType.number, decoration: inputDeco('تست هر کانفیگ', icon: Icons.speed_rounded))),
           const SizedBox(width: 8),
           Expanded(child: TextField(controller: _pubHoursC, enabled: !_busy, keyboardType: TextInputType.number, decoration: inputDeco('تازه‌سازی (ساعت)', icon: Icons.schedule_rounded))),
         ]),

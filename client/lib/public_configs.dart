@@ -57,8 +57,8 @@ class PublicConfigs {
     return list.isEmpty ? defaultSources : list;
   }
 
-  static int get count => _intSetting('public_count', defaultCount, 1, 50);
-  static int get tests => _intSetting('public_tests', defaultTests, 1, 5);
+  static int get count => _intSetting('public_count', defaultCount, 1, 500);
+  static int get tests => 0; // بدون تست
   static int get refreshHours => _intSetting('public_refresh_hours', defaultRefreshHours, 1, 72);
   static String get refreshToken => RemoteSettings.str('public_refresh_token');
 
@@ -134,23 +134,15 @@ class PublicConfigs {
         _setStatus('کانفیگ قابل‌استفاده‌ای در منبع‌ها نبود؛ مجموعه‌ی قبلی ماند');
         return;
       }
-      final pre = await _tcpPrefilter(cands);
-      if (!_idle) return;
-      final winners = await _relayTest(pre);
-      if (winners.isEmpty) {
-        _setStatus('هیچ کانفیگی روی اینترنت شما جواب نداد؛ مجموعه‌ی قبلی ماند');
-        unawaited(Api.logError('کانفیگ عمومی GitHub', 'public_none_worked',
-            detail: 'candidates=${cands.length} finalists=${pre.length} tests=$tests'));
-        return;
-      }
-      winners.sort((a, b) => a.ms.compareTo(b.ms));
-      final top = winners.take(count).toList();
+      // بدون تست: به تعداد تعیین‌شده از جدیدترین کانفیگ‌ها (آخر لیست منبع‌ها) مستقیم ارسال می‌شود
+      final newest = cands.reversed.take(count).toList();
+      final top = newest;
       final named = await _nameAll(top);
       await Store.setPublicConfigs(named);
       await Store.setQuiet('public_last_run', '${DateTime.now().millisecondsSinceEpoch}');
       await Store.setQuiet('public_sig', _sig);
-      _setStatus('${named.length} کانفیگ عمومی سالم (از ${cands.length} کاندید، ${sw.elapsed.inSeconds} ثانیه)');
-      unawaited(Api.event({'type': 'public_configs', 'protocol': '${named.length}/${pre.length}', 'seconds': sw.elapsed.inSeconds}));
+      _setStatus('${named.length} کانفیگ عمومی از جدیدترین‌ها، بدون تست (از ${cands.length} کاندید، ${sw.elapsed.inSeconds} ثانیه)');
+      unawaited(Api.event({'type': 'public_configs', 'protocol': '${named.length}/${cands.length}', 'seconds': sw.elapsed.inSeconds}));
     } catch (e) {
       _setStatus('دریافت کانفیگ عمومی ناموفق بود؛ مجموعه‌ی قبلی ماند');
       unawaited(Api.logError('کانفیگ عمومی GitHub', 'public_fetch_failed', detail: '$e'));

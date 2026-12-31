@@ -515,6 +515,8 @@ class _DashboardState extends State<Dashboard> {
   int _usersAt = 0;
   bool _usersBusy = false;
   int _cf = 0;
+  final Set<String> _cfgSel = {};
+  final TextEditingController _countCtl = TextEditingController(text: '50');
   final Set<String> _open = {};
   final Map<String, int> _pings = {}; // -2 در حال تست، -1 بی‌پاسخ، -3 بدون تست
 
@@ -553,6 +555,7 @@ class _DashboardState extends State<Dashboard> {
     _usearch.dispose();
     _usid.dispose();
     _csearch.dispose();
+    _countCtl.dispose();
     super.dispose();
   }
 
@@ -1794,8 +1797,12 @@ class _DashboardState extends State<Dashboard> {
     final country = '${x['country'] ?? ''}';
     final quota = (x['quotaGb'] ?? 0);
     final exp = '${x['expires'] ?? ''}';
-    return GlassCard(
-      glow: enabled ? pc : null,
+    final selected = _cfgSel.contains('${x['id']}');
+    return GestureDetector(
+      onLongPress: () => _toggleSel('${x['id']}'),
+      onTap: _cfgSel.isEmpty ? null : () => _toggleSel('${x['id']}'),
+      child: GlassCard(
+      glow: selected ? neonGreen : (enabled ? pc : null),
       opacity: enabled ? 1 : 0.62,
       radius: 26,
       padding: const EdgeInsets.all(14),
@@ -1861,9 +1868,148 @@ class _DashboardState extends State<Dashboard> {
           const SizedBox(width: 8),
           Expanded(child: _act(Icons.delete_outline_rounded, 'حذف', neonRed, () => _deleteConfig(x))),
         ]),
+        if (selected)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: Row(children: [Icon(Icons.check_circle_rounded, color: neonGreen, size: 18), SizedBox(width: 6), Text('انتخاب شده', style: TextStyle(color: neonGreen, fontWeight: FontWeight.w800, fontSize: 12))]),
+          ),
       ]),
+      ),
     );
   }
+
+
+  // ── انتخاب گروهی کانفیگ‌ها: نگه‌داشتن روی پوشه = انتخاب همه‌ی کانفیگ‌های آن پوشه ──
+  String _folderOf(Map x) {
+    final c = '${x['country'] ?? ''}'.trim();
+    return c.isEmpty ? 'بدون لوکیشن' : c;
+  }
+
+  void _toggleSel(String id) => setState(() => _cfgSel.contains(id) ? _cfgSel.remove(id) : _cfgSel.add(id));
+
+  void _cfgSelectFolder(List<Map> items) {
+    setState(() => _cfgSel.addAll(items.map((x) => '${x['id']}')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${items.length} کانفیگ این پوشه انتخاب شد')));
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_cfgSel.isEmpty) return;
+    final n = _cfgSel.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: const Color(0xFF0C1736),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26), side: BorderSide(color: neonRed.withOpacity(0.4))),
+        title: const Row(children: [IconBubble(Icons.delete_forever_rounded, neonRed, size: 40), SizedBox(width: 12), Expanded(child: Text('حذف انتخاب‌شده‌ها', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)))]),
+        content: Text('$n کانفیگ انتخاب‌شده برای همیشه حذف می‌شود.', style: const TextStyle(color: sub, height: 1.7)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('انصراف')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: neonRed, minimumSize: const Size(100, 46)), onPressed: () => Navigator.pop(c, true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final ids = _cfgSel.toList();
+    _applied = ++_gen;
+    _deleted.addAll(ids);
+    setState(() {
+      _configs = _configs.where((e) => !_cfgSel.contains('${(e as Map)['id']}')).toList();
+      _cfgSel.clear();
+    });
+    var failed = 0;
+    for (final id in ids) {
+      try {
+        await widget.client.call('DELETE', '/api/admin/configs/$id');
+      } catch (_) {
+        failed++;
+        _deleted.remove(id);
+      }
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(failed == 0 ? '$n کانفیگ حذف شد' : '${n - failed} کانفیگ حذف شد، $failed تا ناموفق بود')));
+    }
+    _load();
+  }
+
+  // اجرا / توقف: فعال یا غیرفعال کردن انتخاب‌شده‌ها (اگر انتخابی نیست، همه‌ی لیست فعلی)
+  Future<void> _setEnabledSelected(bool v) async {
+    final targets = _cfgSel.isEmpty ? _filteredConfigs() : _configs.map((e) => e as Map).where((x) => _cfgSel.contains('${x['id']}')).toList();
+    if (targets.isEmpty) return;
+    setState(() {
+      for (final x in targets) {
+        x['enabled'] = v;
+      }
+    });
+    var failed = 0;
+    for (final x in targets) {
+      try {
+        await widget.client.call('PUT', '/api/admin/configs/${x['id']}', body: {'enabled': v});
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(failed == 0 ? '${targets.length} کانفیگ ${v ? 'اجرا' : 'متوقف'} شد' : '${targets.length - failed} کانفیگ ${v ? 'اجرا' : 'متوقف'} شد، $failed تا ناموفق بود')));
+    }
+    _load();
+  }
+
+  // ارسال جدیدترین‌ها بدون تست: تعداد را کاربر می‌گوید (مثلاً ۵۰)، همان تعداد از جدیدترین کانفیگ‌ها آماده‌ی ارسال (کپی) می‌شود
+  void _sendNewest() {
+    final n = int.tryParse(_countCtl.text.trim()) ?? 0;
+    if (n <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعداد کانفیگ را درست وارد کن (مثلاً ۵۰)')));
+      return;
+    }
+    final all = _configs.map((e) => e as Map).toList();
+    all.sort((a, b) => '${b['created_at'] ?? ''}'.compareTo('${a['created_at'] ?? ''}'));
+    final take = all.take(n).toList();
+    if (take.isEmpty) return;
+    Clipboard.setData(ClipboardData(text: take.map((x) => '${x['link']}').join('\\n')));
+    setState(() {
+      _cfgSel
+        ..clear()
+        ..addAll(take.map((x) => '${x['id']}'));
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${take.length} کانفیگ از جدیدترین‌ها آماده‌ی ارسال شد (کپی شد، بدون تست)')));
+  }
+
+  // منوی گزینه‌های کانفیگ‌ها: فقط آپدیت، رفرش، API Key، اجرا، توقف، تازه‌سازی
+  Widget _cfgOptionsMenu() => PopupMenuButton<String>(
+        color: const Color(0xFF0C1736),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: accent.withOpacity(0.4))),
+        icon: const Icon(Icons.more_vert_rounded, color: accent2),
+        onSelected: (v) {
+          switch (v) {
+            case 'update':
+              _load(manual: true);
+              break;
+            case 'refresh':
+              _load();
+              break;
+            case 'apikey':
+              setState(() => _tab = 3);
+              break;
+            case 'run':
+              _setEnabledSelected(true);
+              break;
+            case 'stop':
+              _setEnabledSelected(false);
+              break;
+            case 'renew':
+              _load(manual: true);
+              break;
+          }
+        },
+        itemBuilder: (c) => const [
+          PopupMenuItem(value: 'update', child: Row(children: [Icon(Icons.system_update_rounded, color: accent2, size: 19), SizedBox(width: 10), Text('آپدیت')])),
+          PopupMenuItem(value: 'refresh', child: Row(children: [Icon(Icons.refresh_rounded, color: accent2, size: 19), SizedBox(width: 10), Text('رفرش')])),
+          PopupMenuItem(value: 'apikey', child: Row(children: [Icon(Icons.key_rounded, color: neonAmber, size: 19), SizedBox(width: 10), Text('API Key')])),
+          PopupMenuItem(value: 'run', child: Row(children: [Icon(Icons.play_arrow_rounded, color: neonGreen, size: 19), SizedBox(width: 10), Text('اجرا')])),
+          PopupMenuItem(value: 'stop', child: Row(children: [Icon(Icons.stop_rounded, color: neonRed, size: 19), SizedBox(width: 10), Text('توقف')])),
+          PopupMenuItem(value: 'renew', child: Row(children: [Icon(Icons.autorenew_rounded, color: neonViolet, size: 19), SizedBox(width: 10), Text('تازه‌سازی')])),
+        ],
+      );
 
   Widget _configsTab() {
     final w = MediaQuery.of(context).size.width;
@@ -1891,6 +2037,7 @@ class _DashboardState extends State<Dashboard> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: open ? accent2 : border)),
           child: ListTile(
             onTap: () => setState(() => _open.contains(g.key) ? _open.remove(g.key) : _open.add(g.key)),
+            onLongPress: () => _cfgSelectFolder(g.value),
             title: Text('${code.length == 2 ? flagOf(code) : '🌐'}  ${g.key}', style: const TextStyle(fontWeight: FontWeight.w800)),
             subtitle: Text('${g.value.length} کانفیگ', style: const TextStyle(color: sub, fontSize: 12)),
             // در چیدمان راست‌به‌چپ، trailing سمت چپ قرار می‌گیرد
@@ -1899,10 +2046,6 @@ class _DashboardState extends State<Dashboard> {
         ),
       ));
       if (!open) continue;
-      rows.add(Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: TextButton.icon(onPressed: () => _pingAll(g.value), icon: const Icon(Icons.speed_rounded, size: 18), label: const Text('تست پینگ همه')),
-      ));
       for (var i = 0; i < g.value.length; i += cols) {
         rows.add(Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -1949,8 +2092,22 @@ class _DashboardState extends State<Dashboard> {
                       _filterChip('فعال', enN, _cf == 1, neonGreen, () => setState(() => _cf = 1)),
                       const SizedBox(width: 8),
                       _filterChip('غیرفعال', _configs.length - enN, _cf == 2, neonOrange, () => setState(() => _cf = 2)),
+                      const SizedBox(width: 8),
+                      _cfgOptionsMenu(),
                     ]),
                   ),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(child: _act(Icons.select_all_rounded, 'انتخاب همه', accent2, () => setState(() => _cfgSel.addAll(list.map((x) => '${x['id']}'))))),
+                    const SizedBox(width: 8),
+                    Expanded(child: _act(Icons.delete_sweep_rounded, _cfgSel.isEmpty ? 'حذف' : 'حذف (${_cfgSel.length})', neonRed, _deleteSelected)),
+                  ]),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    SizedBox(width: 92, child: TextField(controller: _countCtl, keyboardType: TextInputType.number, textAlign: TextAlign.center, decoration: inputDeco('تعداد'))),
+                    const SizedBox(width: 8),
+                    Expanded(child: _act(Icons.send_rounded, 'ارسال جدیدترین‌ها (بدون تست)', neonGreen, _sendNewest)),
+                  ]),
                   const SizedBox(height: 12),
                   if (list.isEmpty) const Padding(padding: EdgeInsets.all(40), child: Center(child: Text('نتیجه‌ای پیدا نشد', style: TextStyle(color: sub)))),
                   ...rows,
