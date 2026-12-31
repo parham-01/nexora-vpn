@@ -1143,12 +1143,6 @@ class _LocationsPageState extends State<LocationsPage> {
     if (mounted) setState(() {});
   }
 
-  /// شناسه‌ی لوکیشنی که الان واقعاً به آن وصل هستیم (اتصال دستی یا خودکار)
-  String get _connId {
-    if (VpnService.I.status.value.phase != Phase.on) return '';
-    return '${Store.config.value?['id'] ?? ''}';
-  }
-
   @override
   void dispose() {
     VpnService.I.status.removeListener(_onConnChanged);
@@ -1735,8 +1729,7 @@ class _LocationsPageState extends State<LocationsPage> {
     final v = _ms[id];
     final timedOut = v != null && !Api.validPing(v);
     final fav = _favs.contains(id);
-    final conn = Store.locTick && _connId == id;
-    final sel = sid == id || conn;
+    final sel = sid == id;
     return _rowShell(
       p,
       selected: sel,
@@ -1773,9 +1766,7 @@ class _LocationsPageState extends State<LocationsPage> {
             onTap: () => _pingOne(c),
             child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), child: _pingText(p, id)),
           ),
-          if (conn)
-            const Icon(Icons.check_circle_rounded, color: Color(0xFF29E07F), size: 26)
-          else if (sel)
+          if (sel)
             Icon(Icons.check_rounded, color: p.accent2, size: 24),
           _pingBtn(p, c),
         ]),
@@ -2516,19 +2507,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _ft(IconData ic, Color col, String t, String sub, String key, {bool def = false}) => STile(
-        icon: ic,
-        iconColor: col,
-        title: t,
-        subtitle: sub,
-        trailing: SToggle(
-            value: Store.getBool(key, def),
-            onChanged: (v) async {
-              await Store.setBool(key, v);
-              setState(() {});
-            }),
-      );
-
   @override
   Widget build(BuildContext context) {
     final p = P.of(context);
@@ -2570,11 +2548,6 @@ class _SettingsPageState extends State<SettingsPage> {
             if (mounted) setState(() {});
           },
         ),
-      ]),
-      const SSection('ویژگی‌های جدید'),
-      SCard(children: [
-        _ft(Icons.check_circle_rounded, const Color(0xFF29E07F), 'تیک لوکیشن متصل', 'نمایش تیک سبز کنار لوکیشنی که الان به آن وصل هستی', 'f_loc_tick'),
-        _ft(Icons.public_rounded, const Color(0xFF33B5FF), 'اصلاح نمایش «موقعیت جدید»', 'اگر IP خروجی هنوز ایران بود، کشور لوکیشن متصل نشان داده شود', 'f_geo_fix'),
       ]),
       const SSection('عمومی'),
       SCard(children: [

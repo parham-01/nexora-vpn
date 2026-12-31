@@ -421,7 +421,6 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
         valueListenable: VpnService.I.pingCacheRev,
         builder: (context, _, __) {
           final cache = VpnService.I.pingCache;
-          final connId = Store.locTick && st.phase == Phase.on ? '${Store.config.value?['id'] ?? ''}' : '';
           final sorted = List<Map<String, dynamic>>.from(list)
             ..sort((a, b) {
               final x = cache['${a['id']}'] ?? -1, y = cache['${b['id']}'] ?? -1;
@@ -462,7 +461,7 @@ class _DesktopHomeState extends State<DesktopHome> with SingleTickerProviderStat
                     final txt = ms == null ? '—' : (ok ? '$ms ms' : 'timeout');
                     final col = ms == null ? p.sub : (!ok ? Colors.redAccent : (ms! < 300 ? const Color(0xFF29E07F) : (ms < 800 ? Colors.amber : Colors.orange)));
                     return _serverRow(p,
-                        sel: Store.serverId == '${c['id']}' || connId == '${c['id']}',
+                        sel: Store.serverId == '${c['id']}',
                         title: cfgTitle(c),
                         trailing: txt,
                         trailCol: col,
