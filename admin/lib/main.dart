@@ -1974,7 +1974,34 @@ class _DashboardState extends State<Dashboard> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${take.length} کانفیگ از جدیدترین‌ها آماده‌ی ارسال شد (کپی شد، بدون تست)')));
   }
 
-  // منوی گزینه‌های کانفیگ‌ها: فقط آپدیت، رفرش، API Key، اجرا، توقف، تازه‌سازی
+  // تست دستی: کانفیگ‌های واردشده از تاپیک روی نت کاربر تست می‌شوند؛ هرکدام خراب بود حذف می‌شود
+  Future<void> _testAndClean() async {
+    final targets = _cfgSel.isEmpty ? _filteredConfigs() : _configs.map((e) => e as Map).where((x) => _cfgSel.contains('${x['id']}')).toList();
+    if (targets.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تست ${targets.length} کانفیگ روی نت شما شروع شد...')));
+    await _pingAll(targets);
+    if (!mounted) return;
+    final bad = targets.where((x) { final ms = _pings['${x['id']}'] ?? -1; return ms < 0 && ms != -3; }).toList();
+    if (bad.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تست تمام شد؛ کانفیگ خرابی نبود')));
+      return;
+    }
+    final ids = bad.map((x) => '${x['id']}').toList();
+    _applied = ++_gen;
+    _deleted.addAll(ids);
+    setState(() {
+      _configs = _configs.where((e) => !ids.contains('${(e as Map)['id']}')).toList();
+      _cfgSel.removeAll(ids);
+    });
+    var failed = 0;
+    for (final id in ids) {
+      try { await widget.client.call('DELETE', '/api/admin/configs/$id'); } catch (_) { failed++; _deleted.remove(id); }
+    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تست تمام شد؛ ${ids.length - failed} کانفیگ خراب حذف شد')));
+    _load();
+  }
+
+  // منوی گزینه‌های کانفیگ‌ها: آپدیت، رفرش، API Key، اجرا، توقف، تازه‌سازی، تست
   Widget _cfgOptionsMenu() => PopupMenuButton<String>(
         color: const Color(0xFF0C1736),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: accent.withOpacity(0.4))),
@@ -1999,6 +2026,9 @@ class _DashboardState extends State<Dashboard> {
             case 'renew':
               _load(manual: true);
               break;
+            case 'test':
+              _testAndClean();
+              break;
           }
         },
         itemBuilder: (c) => const [
@@ -2008,6 +2038,7 @@ class _DashboardState extends State<Dashboard> {
           PopupMenuItem(value: 'run', child: Row(children: [Icon(Icons.play_arrow_rounded, color: neonGreen, size: 19), SizedBox(width: 10), Text('اجرا')])),
           PopupMenuItem(value: 'stop', child: Row(children: [Icon(Icons.stop_rounded, color: neonRed, size: 19), SizedBox(width: 10), Text('توقف')])),
           PopupMenuItem(value: 'renew', child: Row(children: [Icon(Icons.autorenew_rounded, color: neonViolet, size: 19), SizedBox(width: 10), Text('تازه‌سازی')])),
+          PopupMenuItem(value: 'test', child: Row(children: [Icon(Icons.speed_rounded, color: neonAmber, size: 19), SizedBox(width: 10), Text('تست')])),
         ],
       );
 
