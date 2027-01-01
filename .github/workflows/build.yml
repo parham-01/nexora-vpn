@@ -41,6 +41,10 @@ on:
         default: false
       aab:
         description: Also build Google Play AAB (extra ~10 min)
+        type: boolean  
+        default: false
+    publish_release:
+        description: Publish GitHub Release
         type: boolean
         default: false
 
@@ -291,6 +295,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
       - name: Publish GitHub Release (in-app updater)
+        if: inputs.publish_release
         continue-on-error: true
         shell: bash
         env:
